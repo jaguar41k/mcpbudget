@@ -1,69 +1,137 @@
 # MCPBudget
 
-**Reducing context consumption is only an improvement if the required information is preserved.**
+**Catch MCP token regressions before they reach production.**
 
-MCPBudget is an open-source CLI and regression testing framework for Model Context Protocol (MCP) servers. It audits tool definition footprints, runs parameterized workloads against explicitly configured MCP servers, validates declarative record completeness and correctness assertions, and gates CI regressions using local `tiktoken` estimates — with no LLM calls or paid APIs.
+MCPBudget is an open-source CLI and regression testing framework for Model Context Protocol (MCP) servers that measures tool catalog and response token growth using local `tiktoken` estimates—with no LLM calls or API keys. Unlike schema-only token counters, it pairs token budgets with declarative correctness assertions so cheaper responses that drop or corrupt records fail CI.
+
+[![PyPI version](https://img.shields.io/pypi/v/mcpbudget-cli.svg)](https://pypi.org/project/mcpbudget-cli/)
+[![CI](https://github.com/jaguar41k/mcpbudget/actions/workflows/ci.yml/badge.svg)](https://github.com/jaguar41k/mcpbudget/actions/workflows/ci.yml)
+[![Python versions](https://img.shields.io/pypi/pyversions/mcpbudget-cli.svg)](https://pypi.org/project/mcpbudget-cli/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/jaguar41k/mcpbudget/blob/main/LICENSE)
+
+```sh
+pip install mcpbudget-cli
+```
+
+*(Installs the `mcpbudget` CLI and Python package; requires Python 3.11+. You can also try it without installing via `uvx --from mcpbudget-cli mcpbudget --version`. Note: `mcpbudget-cli` is unrelated to the `mcp-budget` package on PyPI.)*
+
+[Quickstart](https://github.com/jaguar41k/mcpbudget#quickstart) · [Why Correctness Matters](https://github.com/jaguar41k/mcpbudget#why-correctness-aware-testing-matters) · [Real Benchmark](https://github.com/jaguar41k/mcpbudget#real-benchmark-results) · [CI Integration](https://github.com/jaguar41k/mcpbudget#ci-integration) · [Security](https://github.com/jaguar41k/mcpbudget#security-boundaries--limitations) · [User Guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md) · [Contributing](https://github.com/jaguar41k/mcpbudget/blob/main/CONTRIBUTING.md)
+
+> **Verified benchmark highlight:** On the official MCP Reference Filesystem Server (`v2.4.3`, 500-file fixture), a **local experimental** compact-JSON edit to `directory_tree` reduced estimated serialized responses from **27,027 to 14,026 tokens (-48.10%; -45.44% raw text)** while passing all 35/35 configured correctness assertions—and upstream's official `--read-only` flag cut catalog tokens from **4,343 to 2,713 (-37.53%)** with zero change to read responses. *(MCPBudget measures and verifies regressions; it does not automatically rewrite server traffic.)*
+
+## See it in action
+
+All three synthetic revisions below expose **byte-identical 106-token tool catalogs**, yet behave completely differently at runtime (actual CLI output from `mcpbudget benchmark -c workload.toml --allow-calls`):
+
+```text
+Synthetic search | o200k_base estimated tokens | identical catalogs (106 tokens)
+Limit Revision  Rows   Bytes  Tokens   Change  Per row  Check
+   10 baseline    10    1241     433   +0.00%     43.3  pass
+   10 inflated    10    5551    1103 +154.73%    110.3  FAIL growth
+   10 missing      9    1129     394   -9.01%        -  FAIL count, ids_or_order
+  100 baseline   100   11323    3943   +0.00%    39.43  pass
+  100 inflated   100   54423   10643 +169.92%   106.43  FAIL growth
+  100 missing     99   11209    3904   -0.99%        -  FAIL count, ids_or_order
+```
+
+* **`baseline`** — returns all expected records within budget: **PASS** (exit `0`).
+* **`inflated`** — preserves all records, but grows `+169.92%` (`3,943 -> 10,643` tokens at limit 100): **FAIL — budget** (exit `1`).
+* **`missing`** — uses *fewer* tokens (`3,904`, `-0.99%`), but silently drops records (`99/100`): **FAIL — correctness** (exit `1`).
+
+**Less context is only better when the required information is preserved.**
+
+## Quickstart
+
+### 1. Run the standalone demo (no repository clone required)
+
+`mcpbudget-cli` bundles the local synthetic search fixture, so you can reproduce the output above in an empty directory in under 60 seconds:
+
+```sh
+pip install mcpbudget-cli
+
+cat <<'EOF' > workload.toml
+version = 1
+fixture = "synthetic-search-v1"
+allow_tools = ["search"]
+limits = [10, 100]
+max_growth_tokens = 0
+EOF
+
+mcpbudget benchmark -c workload.toml --allow-calls
+```
+
+Run a single revision to observe CI exit codes (`--revision baseline` exits `0`; `--revision inflated` and `--revision missing` exit `1`).
+
+### 2. Audit your own MCP server in 3 commands (discovery-only)
+
+`inspect`, `snapshot`, `diff`, and `check` only enumerate `tools/list` and **never invoke any MCP tool**:
+
+```sh
+cat <<'EOF' > mcpbudget.toml
+version = 1
+server_id = "my-mcp-server"
+
+[server]
+transport = "stdio"
+command = "python"
+args = ["path/to/your_server.py"]
+
+[tokenizer]
+encoding = "o200k_base"
+
+[budgets]
+max_growth_tokens = 50
+max_growth_percent = 10
+EOF
+
+mcpbudget inspect -c mcpbudget.toml
+mcpbudget snapshot -c mcpbudget.toml -o baseline.json
+mcpbudget check -c mcpbudget.toml --baseline baseline.json --json
+```
+
+To test parameterized response scaling with declarative correctness assertions against your own server, use `mcpbudget workload run|diff|check` (see the [User Guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md#4-toml-configuration)).
+
+## Why correctness-aware testing matters
+
+Schema-only token counters and naive size limits miss two common MCP regressions:
+
+1. **Silent response bloat behind identical schemas:** A formatting, serialization, or field-projection change can double or triple response tokens while `tools/list` stays unchanged.
+2. **Cheaper-but-broken responses:** Truncating pagination, dropping fields, or omitting records reduces token counts and passes naive ceilings while breaking downstream agents.
+
+MCPBudget enforces both **token budgets** and **non-executable declarative assertions** (exact counts, required fields, duplicate detection, ordered/unordered IDs, exact records, nested tree parent/depth checks, and cross-page completeness) with deterministic `0 / 1 / 2` exit codes.
+
+## Real benchmark results
+
+We benchmarked pinned upstream releases of the official MCP Reference Filesystem Server (`@modelcontextprotocol/server-filesystem` `2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) alongside a **clearly labeled local experimental modification** (`experimental-2.4.3-compact-tree`, `synthetic = true`) in hardened `--network=none`, `--read-only`, non-root Docker containers across deterministic synthetic fixtures (`1–500` files, short & 52-char names, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions).
 
 ![MCPBudget Filesystem Server Benchmark](https://raw.githubusercontent.com/jaguar41k/mcpbudget/main/benchmarks/filesystem/chart.svg)
 
-## Why correctness-aware context testing?
+| Comparison (`Baseline -> Candidate`, `o200k_base` estimated serialized tokens) | Baseline | Candidate | Delta | Assertions |
+| --- | ---: | ---: | ---: | --- |
+| **Local experimental compact JSON (`synthetic = true`, NOT upstream)** — `directory_tree@500` full `CallToolResult` | 27,027 | **14,026** | **-48.10%** (-13,001) | 35/35 pass |
+| **Local experimental compact JSON (`synthetic = true`)** — `directory_tree@500` `structuredContent` view | 13,506 | 7,005 | -48.13% (-6,501) | 35/35 pass |
+| **Local experimental compact JSON (`synthetic = true`)** — `directory_tree@500` raw `content[].text` view | 11,002 | 6,003 | **-45.44%** (-4,999) | 35/35 pass |
+| **Official upstream `--read-only` mode** (`2.4.3` default -> `2.4.3 --read-only`, 16 -> 10 tools; 0% read-response change) | 4,343 | **2,713** | **-37.53%** (-1,630) | 35/35 pass |
+| **Official upstream cross-revision catalog** (`2026.8.31` -> `2.4.3`, 14 -> 16 tools; +0 raw text tokens on reads) | 2,841 | 4,343 | +52.87% (+1,502) | 35/35 pass |
+| **Equivalent flat 500-file listing** (`directory_tree` -> `list_directory`, upstream `2.4.3` full `CallToolResult`) | 27,027 | 9,021 | -66.62% (`3.00×` smaller) | 35/35 pass |
 
-Catalog-only token counters miss two real MCP failure modes:
+**Required methodological distinctions:**
+* **Local experiment vs. upstream:** `experimental-2.4.3-compact-tree` is a local 1-line edit to upstream `2.4.3` (`JSON.stringify(treeData, null, 2)` -> `JSON.stringify(treeData)`), labeled `synthetic = true`. It is **not** an upstream release and **not** an automatic optimization performed by MCPBudget.
+* **Client forwarding views:** Upstream returns full output in both `content[0].text` and `structuredContent.content`. Different AI hosts forward different subsets, so MCPBudget reports `response_tokens`, `text_tokens`, and `structured_tokens` separately.
+* **Estimated serialized tokens != provider billing:** Counts are deterministic local `tiktoken` estimates over canonical JSON, not provider billing usage or guaranteed cost savings.
+* **Configured assertions != general semantic equivalence:** Passing assertions verifies only the declared fixture contract.
 
-1. **Response bloat behind identical schemas:** A formatting or projection change can multiply per-record tokens while `tools/list` stays byte-identical.
-2. **Cheaper-but-incomplete responses:** Silently dropping records or truncating pagination reduces token count and passes naive size ceilings while breaking callers.
+Full provenance, raw JSON/CSV artifacts, methodology, and one-command Docker reproduction (`./benchmarks/filesystem/reproduce.sh`) live in [benchmarks/filesystem/](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md).
 
-MCPBudget enforces **both** token budgets and explicit declarative correctness assertions (`count`, `required_fields`, `duplicates`, ordered/unordered `expected_ids`, `exact_records`, nested tree `path`/`parent`/`depth`, and cross-page completeness) with clean `0 / 1 / 2` CI exit codes.
+## CI integration
 
-## Installation & Quickstart (under 5 minutes)
-
-Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); it installs the **`mcpbudget`** CLI command and **`mcpbudget`** Python package.
-
-```sh
-# Install from PyPI (once v0.1.0 is published)
-python -m pip install mcpbudget-cli
-mcpbudget --version
-```
-
-Or run the bundled examples and benchmark harness directly from source with [uv](https://docs.astral.sh/uv/):
-
-```sh
-git clone https://github.com/jaguar41k/mcpbudget.git
-cd mcpbudget
-uv sync --locked
-
-# 1. Discovery-only catalog inspection and budget check (never calls tools)
-uv run --locked mcpbudget inspect -c examples/demo.toml
-uv run --locked mcpbudget check -c examples/demo.toml --baseline examples/baseline.json --json
-
-# 2. Bundled synthetic scaling experiment (identical 106-token catalogs, 3 revisions)
-uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision baseline   # exit 0
-uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision inflated   # exit 1 (budget)
-uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision missing    # exit 1 (correctness)
-```
-
-For arbitrary explicitly configured MCP servers, use `mcpbudget workload`:
-
-```sh
-# Measure and save a versioned baseline (requires explicit --allow-calls + allowed_tools)
-uv run --locked mcpbudget workload run -c workload.toml --allow-calls -o baseline.json --csv results.csv
-
-# Compare two runs offline (ignores volatile timing, enforces strict fixture/assertion compatibility)
-uv run --locked mcpbudget workload diff baseline.json current.json
-
-# Gate a candidate revision in CI (exit 0 pass, 1 correctness/budget regression, 2 error)
-uv run --locked mcpbudget workload check -c workload.toml --baseline baseline.json --allow-calls --json
-```
-
-## Enforce budgets in CI
-
-From [.github/workflows/context-budget.yml](https://github.com/jaguar41k/mcpbudget/blob/main/.github/workflows/context-budget.yml):
+Drop MCPBudget into GitHub Actions (full working example in [.github/workflows/context-budget.yml](https://github.com/jaguar41k/mcpbudget/blob/main/.github/workflows/context-budget.yml)):
 
 ```yaml
-- name: Compare catalog with reviewed baseline
+- name: Gate MCP catalog budget
   run: |
-    uv run --locked --no-dev mcpbudget check -c examples/demo.toml \
-      --baseline examples/baseline.json --json > context-report.json
+    mcpbudget check -c mcpbudget.toml --baseline baseline.json --json > context-report.json
+
 - name: Preserve JSON report even on failure
   if: always()
   uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -73,49 +141,18 @@ From [.github/workflows/context-budget.yml](https://github.com/jaguar41k/mcpbudg
     if-no-files-found: error
 ```
 
-Exit codes: `0` pass, `1` correctness or budget regression, `2` configuration, compatibility, timeout, response-size, or operational error. `--json` prints a single compact JSON document with no ANSI codes or leaked SDK logs.
+Exit codes: **`0`** pass · **`1`** correctness or token budget regression · **`2`** config, baseline incompatibility, timeout, response-size, or transport error. `--json` emits a single compact JSON document with no ANSI codes or leaked SDK logs.
 
-## Verified benchmark results
+## Security boundaries & limitations
 
-### 1. Real-world isolated benchmark: MCP Reference Filesystem Server
+* **Configured stdio commands execute with OS permissions.** Discovery (`inspect`, `snapshot`, `diff`, `check`) never invokes MCP tools, and active calls (`benchmark`, `workload run`, live `workload check`) require both `--allow-calls` and an explicit `allowed_tools` allowlist—but launching a stdio server still runs the configured program.
+* **Untrusted servers require external isolation.** Run unfamiliar external MCP servers inside hardened containers (`--network=none --read-only --user=65534:65534 --cap-drop=ALL --security-opt=no-new-privileges --memory=256m --cpus=1 --pids-limit=64` with read-only synthetic fixtures).
+* **Official MCP SDK pre-decode buffering (`mcp 2.3.0`):** `stdio_client` and `streamable_http` (`application/json`) buffer single messages before MCPBudget's post-decode size caps run. Limiting only the server container does not protect the host client process; apply OS/cgroup memory and runtime limits to **the MCPBudget client process itself** when testing untrusted servers.
+* **Estimated serialized tokens are not provider usage.** See [SECURITY.md](https://github.com/jaguar41k/mcpbudget/blob/main/SECURITY.md) and the [Independent Security Audit](https://github.com/jaguar41k/mcpbudget/blob/main/docs/security-audit.md) for full threat-model details.
 
-We measured pinned upstream releases of `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) plus a clearly labeled local experimental modification (`experimental-2.4.3-compact-tree`, `synthetic = true`) inside hardened `--network=none`, `--read-only`, non-root Docker containers on deterministic read-only synthetic fixtures (`1–500` files, short & 52-char filenames, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions = 175 trials per revision). All 35/35 cells passed all configured assertions and were 100% deterministic across trials.
+## Documentation & contributing
 
-Full data, provenance, methodology, and one-command Docker reproduction (`./benchmarks/filesystem/reproduce.sh`) live in [benchmarks/filesystem/](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md).
-
-| Finding (500-file fixture unless noted, `o200k_base` estimated serialized tokens) | Upstream `2.4.3` | Comparison target | Delta | Assertions |
-| --- | ---: | ---: | ---: | --- |
-| **Upstream `--read-only` catalog reduction** (16 -> 10 tools) | 4,343 tok | 2,713 tok (`2.4.3 --read-only`) | **-37.53%** (-1,630) | 35/35 pass |
-| **Upstream cross-revision catalog** (`2026.8.31` -> `2.4.3`, 14 -> 16 tools) | 4,343 tok | 2,841 tok (`2026.8.31`) | +52.87% (+1,502) | 35/35 pass |
-| **Upstream `directory_tree` vs `list_directory`** (flat 500, full `CallToolResult`) | 27,027 tok | 9,021 tok (`list_directory`) | 3.00× (`2.45×` text) | 35/35 pass |
-| **Local experimental compact-tree (`synthetic = true`, NOT upstream)** — full `CallToolResult` | 27,027 tok | **14,026 tok** | **-48.10%** (-13,001) | 35/35 pass |
-| **Local experimental compact-tree (`synthetic = true`)** — `structuredContent` view only | 13,506 tok | 7,005 tok | -48.13% (-6,501) | 35/35 pass |
-| **Local experimental compact-tree (`synthetic = true`)** — raw `content[].text` view only | 11,002 tok | 6,003 tok | -45.44% (-4,999) | 35/35 pass |
-
-**Important distinctions:**
-* **Upstream vs. experimental:** `2026.8.31`, `2.4.3`, and `2.4.3 --read-only` are unmodified upstream releases (`synthetic = false`). `experimental-2.4.3-compact-tree` is a local 1-line indentation change (`JSON.stringify(treeData, null, 2)` -> `JSON.stringify(treeData)`), labeled `synthetic = true` and never attributed to upstream maintainers.
-* **Client forwarding views:** Upstream returns the full listing in both `content[0].text` and `structuredContent.content`. Not every AI client forwards the complete serialized `CallToolResult` to an LLM; MCPBudget measures and reports all three views (`response_tokens`, `text_tokens`, `structured_tokens`) separately.
-* **Estimated tokens vs. provider usage:** Token counts are local `tiktoken` estimates over canonical compact JSON, not provider billing usage or guaranteed cost savings.
-* **Configured assertions != general semantic equivalence:** Passing assertions establishes only that the configured counts, identifiers, types, file sizes, and parent-child relationships held on the tested fixture.
-
-### 2. Synthetic regression experiment (`examples/workload.toml`)
-
-All three bundled synthetic search revisions expose identical **106-token** catalogs (`o200k_base`). At `limit = 100` (explicitly labeled synthetic data in [examples/workload-results.json](https://github.com/jaguar41k/mcpbudget/blob/main/examples/workload-results.json) & [workload-results.csv](https://github.com/jaguar41k/mcpbudget/blob/main/examples/workload-results.csv)):
-
-| Revision | Catalog tokens | Response tokens | Returned records | Tokens / useful result | Outcome |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `baseline` | 106 | 3,943 | 100 | 39.43 | Pass (exit `0`) |
-| `inflated` | 106 | 10,643 (+169.92%) | 100 | 106.43 | Fail `budget` (exit `1`) |
-| `missing` | 106 | 3,904 (-0.99%) | 99 | n/a | Fail `correctness` (exit `1`) |
-
-## Security boundaries
-
-* `inspect`, `snapshot`, `diff`, and `check` are discovery-only and never invoke discovered tools.
-* Active tool calls (`benchmark`, `workload run`, live `workload check`) require both `--allow-calls` and an explicit `allowed_tools` allowlist.
-* **MCPBudget does not safely execute arbitrary untrusted MCP servers without external isolation.** Because the official MCP Python SDK (`mcp 2.3.0`) buffers stdio lines and `application/json` HTTP bodies before MCPBudget's byte limits run, post-decode size checks do not prevent pre-decode memory exhaustion in the MCPBudget client process. Run external MCP servers in restricted containers (`--network=none --read-only --user=65534:65534 --cap-drop=ALL --security-opt=no-new-privileges --memory=256m --cpus=1 --pids-limit=64` with read-only synthetic fixtures) **and** apply OS/container memory and runtime limits to the MCPBudget client process itself when evaluating unfamiliar servers. See [SECURITY.md](https://github.com/jaguar41k/mcpbudget/blob/main/SECURITY.md).
-
-## Documentation
-
-* [User Guide & Reference](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md) — installation, CLI, TOML schema, assertions, baselines, CI, troubleshooting
-* [Filesystem Server Benchmark](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md) & [Methodology](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/methodology.md)
-* [Architecture Decisions](https://github.com/jaguar41k/mcpbudget/blob/main/docs/architecture.md) · [Security Policy](https://github.com/jaguar41k/mcpbudget/blob/main/SECURITY.md) · [Security Audit](https://github.com/jaguar41k/mcpbudget/blob/main/docs/security-audit.md) · [Contributing](https://github.com/jaguar41k/mcpbudget/blob/main/CONTRIBUTING.md) · [Roadmap](https://github.com/jaguar41k/mcpbudget/blob/main/ROADMAP.md) · [Changelog](https://github.com/jaguar41k/mcpbudget/blob/main/CHANGELOG.md) · [Project Status](https://github.com/jaguar41k/mcpbudget/blob/main/PROJECT_STATUS.md) · [MIT License](https://github.com/jaguar41k/mcpbudget/blob/main/LICENSE)
+* **[User Guide & CLI Reference](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md)** — installation, CLI flags, TOML schemas, declarative assertions, baselines, and troubleshooting
+* **[Filesystem Benchmark](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md)** & **[Methodology](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/methodology.md)** — full data and Docker reproduction
+* **[Contributing Guide](https://github.com/jaguar41k/mcpbudget/blob/main/CONTRIBUTING.md)** — local setup, contribution standards, and good places to start
+* **[Architecture](https://github.com/jaguar41k/mcpbudget/blob/main/docs/architecture.md)** · **[Security Policy](https://github.com/jaguar41k/mcpbudget/blob/main/SECURITY.md)** · **[Security Audit](https://github.com/jaguar41k/mcpbudget/blob/main/docs/security-audit.md)** · **[Roadmap](https://github.com/jaguar41k/mcpbudget/blob/main/ROADMAP.md)** · **[Changelog](https://github.com/jaguar41k/mcpbudget/blob/main/CHANGELOG.md)** · **[MIT License](https://github.com/jaguar41k/mcpbudget/blob/main/LICENSE)**

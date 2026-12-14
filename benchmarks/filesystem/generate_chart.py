@@ -1,6 +1,7 @@
 """Generate benchmarks/filesystem/chart.svg strictly from actual measured JSON artifacts.
 
 No hardcoded benchmark numbers and no external plotting dependencies.
+Renders as a self-contained bordered card with CSS light/dark theme support.
 """
 
 from __future__ import annotations
@@ -11,7 +12,8 @@ from pathlib import Path
 from typing import Any
 
 BENCH_DIR = Path(__file__).resolve().parent
-FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 
 
 def _load(name: str) -> dict[str, Any]:
@@ -32,7 +34,6 @@ def _fmt(n: int) -> str:
 
 
 def build_svg() -> str:
-    up_old = _load("results-2026.8.31.json")
     up_cur = _load("results.json")
     up_ro = _load("results-2.4.3-readonly.json")
     exp = _load("results-experimental-compact.json")
@@ -45,131 +46,94 @@ def build_svg() -> str:
     dt500_up = flat_dt[-1]
     dt500_exp = flat_dt_exp[-1]
 
-    cat_old = int(up_old["catalog"]["total_schema_tokens"])
     cat_cur = int(up_cur["catalog"]["total_schema_tokens"])
     cat_ro = int(up_ro["catalog"]["total_schema_tokens"])
+    cat_cur_tools = int(up_cur["catalog"]["tool_count"])
+    cat_ro_tools = int(up_ro["catalog"]["tool_count"])
+    cat_ro_pct = (cat_ro - cat_cur) * 100.0 / cat_cur
 
     ver = escape(str(up_cur["mcpbudget_version"]))
     enc = escape(str(up_cur["encoding"]))
 
-    width, height = 1040, 495
+    width, height = 920, 418
     parts: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
         f'width="{width}" height="{height}" role="img" '
-        'aria-label="MCPBudget Filesystem Server Benchmark Results">',
+        'aria-label="MCPBudget Benchmark: Filesystem MCP Server token scaling and reduction">',
         "<defs>",
         "  <style>",
-        "    .bg { fill: #ffffff; }",
-        "    .panel { fill: #f8fafc; stroke: #e2e8f0; stroke-width: 1; }",
-        f"    .title {{ font: 700 17px {FONT}; fill: #0f172a; }}",
-        f"    .subtitle {{ font: 400 12px {FONT}; fill: #475569; }}",
-        f"    .ptitle {{ font: 600 13px {FONT}; fill: #0f172a; }}",
-        "    .axis { stroke: #cbd5e1; stroke-width: 1; }",
-        "    .grid { stroke: #e2e8f0; stroke-width: 1; stroke-dasharray: 3,3; }",
-        f"    .tick {{ font: 400 10.5px {FONT}; fill: #475569; }}",
-        f"    .label {{ font: 500 11px {FONT}; fill: #1e293b; }}",
-        f"    .val {{ font: 600 10.5px {FONT}; fill: #0f172a; }}",
-        f"    .delta {{ font: 600 10.5px {FONT}; fill: #0f766e; }}",
-        f"    .note {{ font: 400 10.5px {FONT}; fill: #64748b; }}",
+        "    :root {",
+        "      --card-bg: #ffffff;",
+        "      --card-stroke: #d0d7de;",
+        "      --panel-bg: #f6f8fa;",
+        "      --panel-stroke: #d8dee4;",
+        "      --ink-1: #0f172a;",
+        "      --ink-2: #475569;",
+        "      --ink-3: #64748b;",
+        "      --axis: #94a3b8;",
+        "      --grid: #e2e8f0;",
+        "      --c-red: #dc2626;",
+        "      --c-teal: #0f766e;",
+        "      --c-amber: #d97706;",
+        "      --c-blue: #2563eb;",
+        "      --pill-bg: #ecfdf5;",
+        "      --pill-stroke: #a7f3d0;",
+        "      --pill-ink: #065f46;",
+        "    }",
+        "    @media (prefers-color-scheme: dark) {",
+        "      :root {",
+        "        --card-bg: #0d1117;",
+        "        --card-stroke: #30363d;",
+        "        --panel-bg: #161b22;",
+        "        --panel-stroke: #30363d;",
+        "        --ink-1: #f0f6fc;",
+        "        --ink-2: #9ca3af;",
+        "        --ink-3: #8b949e;",
+        "        --axis: #484f58;",
+        "        --grid: #21262d;",
+        "        --c-red: #f87171;",
+        "        --c-teal: #2dd4bf;",
+        "        --c-amber: #fbbf24;",
+        "        --c-blue: #60a5fa;",
+        "        --pill-bg: #064e3b;",
+        "        --pill-stroke: #047857;",
+        "        --pill-ink: #a7f3d0;",
+        "      }",
+        "    }",
+        "    .card { fill: var(--card-bg); stroke: var(--card-stroke); stroke-width: 1; }",
+        "    .panel { fill: var(--panel-bg); stroke: var(--panel-stroke); stroke-width: 1; }",
+        f"    .title {{ font: 700 16px {FONT}; fill: var(--ink-1); }}",
+        f"    .subtitle {{ font: 400 11.5px {FONT}; fill: var(--ink-2); }}",
+        f"    .ptitle {{ font: 600 12.5px {FONT}; fill: var(--ink-1); }}",
+        "    .axis { stroke: var(--axis); stroke-width: 1; }",
+        "    .grid { stroke: var(--grid); stroke-width: 1; stroke-dasharray: 3,3; }",
+        f"    .tick {{ font: 400 10.5px {FONT}; fill: var(--ink-2); }}",
+        f"    .label {{ font: 500 11px {FONT}; fill: var(--ink-1); }}",
+        f"    .val {{ font: 600 10.5px {MONO}; fill: var(--ink-1); }}",
+        f"    .delta {{ font: 700 11px {MONO}; fill: var(--c-teal); }}",
+        f"    .delta-blue {{ font: 700 11px {MONO}; fill: var(--c-blue); }}",
+        f"    .note {{ font: 400 10px {FONT}; fill: var(--ink-3); }}",
+        "    .pill { fill: var(--pill-bg); stroke: var(--pill-stroke); stroke-width: 1; }",
+        f"    .pill-txt {{ font: 600 10.5px {FONT}; fill: var(--pill-ink); }}",
         "  </style>",
         "</defs>",
-        f'<rect class="bg" x="0" y="0" width="{width}" height="{height}" rx="10" />',
-        '<text class="title" x="24" y="32">'
-        "MCP Reference Filesystem Server — Correctness-Aware Context Scaling</text>",
-        f'<text class="subtitle" x="24" y="51">'
-        f"Measured with MCPBudget {ver} ({enc} estimated serialized tokens, "
-        "isolated Docker containers, 35/35 assertions passed across 5 trials)</text>",
+        f'<rect class="card" x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" />',
+        '<text class="title" x="22" y="30">'
+        "MCP Reference Filesystem Server — Measured Context Scaling (v2.4.3)</text>",
+        f'<text class="subtitle" x="22" y="48">'
+        f"MCPBudget {ver} · {enc} estimated serialized tokens · isolated Docker · "
+        "5 trials/cell</text>",
+        '<rect class="pill" x="720" y="16" width="178" height="24" rx="12" />',
+        '<text class="pill-txt" x="809" y="32" text-anchor="middle">35/35 assertions passed</text>',
     ]
 
-    # --- Panel A: Flat directory scaling (1..500 files) ---
-    px, py, pw, ph = 24, 68, 464, 372
-    parts.append(f'<rect class="panel" x="{px}" y="{py}" width="{pw}" height="{ph}" rx="8" />')
+    # --- Panel A: 500-file directory_tree comparison across all 3 client views ---
+    ax, ay, aw, ah = 22, 64, 444, 214
+    parts.append(f'<rect class="panel" x="{ax}" y="{ay}" width="{aw}" height="{ah}" rx="8" />')
     parts.append(
-        f'<text class="ptitle" x="{px + 16}" y="{py + 24}">'
-        "A. Serialized CallToolResult Scaling (Flat 1–500 Files)</text>"
+        f'<text class="ptitle" x="{ax + 14}" y="{ay + 22}">'
+        "A. 500-File directory_tree: Upstream vs. Compact JSON (local exp.)</text>"
     )
-
-    gx0, gy0 = px + 58, py + 44
-    gw, gh = pw - 80, 212
-    max_x = 500
-    max_y = 30000
-
-    def sx(size: int) -> float:
-        return gx0 + (size / max_x) * gw
-
-    def sy(tokens: int) -> float:
-        return gy0 + gh - (tokens / max_y) * gh
-
-    for tick in (0, 5000, 10000, 15000, 20000, 25000, 30000):
-        yy = sy(tick)
-        cls = "axis" if tick == 0 else "grid"
-        parts.append(
-            f'<line class="{cls}" x1="{gx0}" y1="{yy:.1f}" x2="{gx0 + gw}" y2="{yy:.1f}" />'
-        )
-        tlabel = f"{tick // 1000}k" if tick else "0"
-        parts.append(
-            f'<text class="tick" x="{gx0 - 8}" y="{yy + 3.5:.1f}" text-anchor="end">{tlabel}</text>'
-        )
-
-    for xtick in (1, 100, 250, 500):
-        xx = sx(xtick)
-        parts.append(
-            f'<line class="axis" x1="{xx:.1f}" y1="{gy0 + gh}" x2="{xx:.1f}" y2="{gy0 + gh + 4}" />'
-        )
-        parts.append(
-            f'<text class="tick" x="{xx:.1f}" y="{gy0 + gh + 18}" '
-            f'text-anchor="middle">{xtick}</text>'
-        )
-    parts.append(
-        f'<text class="tick" x="{gx0 + gw / 2:.1f}" y="{gy0 + gh + 34}" text-anchor="middle">'
-        "Directory size (files)</text>"
-    )
-
-    series = [
-        ("Upstream 2.4.3: directory_tree", flat_dt, "#dc2626", ""),
-        ("Upstream 2.4.3: list_directory_with_sizes", flat_lds, "#d97706", ""),
-        ("Experimental (local): compact directory_tree", flat_dt_exp, "#0f766e", "6,4"),
-        ("Upstream 2.4.3: list_directory", flat_ld, "#2563eb", ""),
-    ]
-    for _, rows, color, dash in series:
-        pts = " ".join(
-            f"{sx(int(r['size'])):.1f},{sy(int(r['response_tokens'])):.1f}" for r in rows
-        )
-        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
-        parts.append(
-            f'<polyline fill="none" stroke="{color}" stroke-width="2.4"'
-            f'{dash_attr} points="{pts}" />'
-        )
-        for r in rows:
-            cx, cy = sx(int(r["size"])), sy(int(r["response_tokens"]))
-            parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="3" fill="{color}" />')
-
-    ly = py + ph - 66
-    for idx, (label, rows, color, dash) in enumerate(series):
-        row_y = ly + idx * 16
-        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
-        parts.append(
-            f'<line x1="{px + 18}" y1="{row_y - 3}" x2="{px + 38}" y2="{row_y - 3}" '
-            f'stroke="{color}" stroke-width="2.4"{dash_attr} />'
-        )
-        end_tok = _fmt(int(rows[-1]["response_tokens"]))
-        parts.append(f'<text class="label" x="{px + 45}" y="{row_y}">{escape(label)}</text>')
-        parts.append(
-            f'<text class="val" x="{px + pw - 16}" y="{row_y}" '
-            f'text-anchor="end">{end_tok} tok @ 500</text>'
-        )
-
-    # --- Panel B: Representation views + Catalog comparison ---
-    bx, by, bw, bh = 508, 68, 508, 372
-    parts.append(f'<rect class="panel" x="{bx}" y="{by}" width="{bw}" height="{bh}" rx="8" />')
-    parts.append(
-        f'<text class="ptitle" x="{bx + 16}" y="{by + 24}">'
-        "B. 500-File directory_tree by Client View (Upstream vs. Exp.)</text>"
-    )
-
-    bar_x0 = bx + 150
-    bar_max_w = 225
-    bar_max_val = int(dt500_up["response_tokens"])
 
     views = [
         (
@@ -178,93 +142,166 @@ def build_svg() -> str:
             int(dt500_exp["response_tokens"]),
         ),
         (
-            "structuredContent only",
+            "structuredContent view",
             int(dt500_up["structured_tokens"]),
             int(dt500_exp["structured_tokens"]),
         ),
         (
-            "Raw text content only",
+            "Raw content[].text view",
             int(dt500_up["text_tokens"]),
             int(dt500_exp["text_tokens"]),
         ),
     ]
+    bar_x0 = ax + 148
+    bar_max_w = 186
+    bar_max_val = int(dt500_up["response_tokens"])
 
     for idx, (vlabel, up_val, exp_val) in enumerate(views):
-        y_base = by + 48 + idx * 54
+        yb = ay + 40 + idx * 54
         pct = (exp_val - up_val) * 100.0 / up_val
         up_w = (up_val / bar_max_val) * bar_max_w
         exp_w = (exp_val / bar_max_val) * bar_max_w
 
-        parts.append(f'<text class="label" x="{bx + 16}" y="{y_base + 14}">{escape(vlabel)}</text>')
-        parts.append(f'<text class="delta" x="{bx + 16}" y="{y_base + 30}">{pct:+.2f}%</text>')
+        parts.append(f'<text class="label" x="{ax + 14}" y="{yb + 13}">{escape(vlabel)}</text>')
+        parts.append(f'<text class="delta" x="{ax + 14}" y="{yb + 29}">{pct:+.2f}%</text>')
 
         parts.append(
-            f'<rect x="{bar_x0}" y="{y_base}" width="{up_w:.1f}" height="15" '
-            'rx="3" fill="#dc2626" />'
+            f'<rect x="{bar_x0}" y="{yb}" width="{up_w:.1f}" height="14" rx="3" '
+            'fill="var(--c-red)" />'
         )
         parts.append(
-            f'<text class="val" x="{bar_x0 + up_w + 6:.1f}" '
-            f'y="{y_base + 11.5}">{_fmt(up_val)} (up)</text>'
+            f'<text class="val" x="{bar_x0 + up_w + 6:.1f}" y="{yb + 11}">{_fmt(up_val)} up</text>'
         )
 
         parts.append(
-            f'<rect x="{bar_x0}" y="{y_base + 19}" width="{exp_w:.1f}" height="15" '
-            'rx="3" fill="#0f766e" />'
+            f'<rect x="{bar_x0}" y="{yb + 18}" width="{exp_w:.1f}" height="14" rx="3" '
+            'fill="var(--c-teal)" />'
         )
         parts.append(
-            f'<text class="val" x="{bar_x0 + exp_w + 6:.1f}" '
-            f'y="{y_base + 30.5}">{_fmt(exp_val)} (exp)</text>'
+            f'<text class="val" x="{bar_x0 + exp_w + 6:.1f}" y="{yb + 29}">'
+            f"{_fmt(exp_val)} exp</text>"
         )
 
-    div_y = by + 216
+    # --- Panel B: Flat directory scaling 1..500 files ---
+    bx, by, bw, bh = 482, 64, 416, 214
+    parts.append(f'<rect class="panel" x="{bx}" y="{by}" width="{bw}" height="{bh}" rx="8" />')
     parts.append(
-        f'<line class="axis" x1="{bx + 16}" y1="{div_y}" x2="{bx + bw - 16}" y2="{div_y}" />'
-    )
-    parts.append(
-        f'<text class="ptitle" x="{bx + 16}" y="{div_y + 22}">'
-        "C. Tool Catalog Footprint (Upstream Revisions &amp; --read-only)</text>"
+        f'<text class="ptitle" x="{bx + 14}" y="{by + 22}">'
+        "B. Flat 1–500 File Scaling (CallToolResult)</text>"
     )
 
-    cat_rows = [
-        ("Upstream 2026.8.31 (14 tools)", cat_old, "#64748b", ""),
-        (
-            "Upstream 2.4.3 default (16)",
-            cat_cur,
-            "#d97706",
-            f"+{(cat_cur - cat_old) * 100.0 / cat_old:.1f}%",
-        ),
-        (
-            "Upstream 2.4.3 --read-only (10)",
-            cat_ro,
-            "#2563eb",
-            f"{(cat_ro - cat_cur) * 100.0 / cat_cur:.2f}%",
-        ),
+    gx0, gy0 = bx + 48, by + 38
+    gw, gh = bw - 164, 134
+    max_x, max_y = 500, 30000
+
+    def sx(size: int) -> float:
+        return gx0 + (size / max_x) * gw
+
+    def sy(tokens: int) -> float:
+        return gy0 + gh - (tokens / max_y) * gh
+
+    for tick in (0, 10000, 20000, 30000):
+        yy = sy(tick)
+        cls = "axis" if tick == 0 else "grid"
+        parts.append(
+            f'<line class="{cls}" x1="{gx0}" y1="{yy:.1f}" x2="{gx0 + gw}" y2="{yy:.1f}" />'
+        )
+        tlabel = f"{tick // 1000}k" if tick else "0"
+        parts.append(
+            f'<text class="tick" x="{gx0 - 7}" y="{yy + 3.5:.1f}" text-anchor="end">{tlabel}</text>'
+        )
+
+    for xtick in (1, 100, 250, 500):
+        xx = sx(xtick)
+        parts.append(
+            f'<line class="axis" x1="{xx:.1f}" y1="{gy0 + gh}" x2="{xx:.1f}" y2="{gy0 + gh + 4}" />'
+        )
+        parts.append(
+            f'<text class="tick" x="{xx:.1f}" y="{gy0 + gh + 16}" '
+            f'text-anchor="middle">{xtick}</text>'
+        )
+    parts.append(
+        f'<text class="tick" x="{gx0 + gw / 2:.1f}" y="{gy0 + gh + 31}" text-anchor="middle">'
+        "Files in directory</text>"
+    )
+
+    series = [
+        ("directory_tree", flat_dt, "var(--c-red)", "", -2),
+        ("list_dir_sizes", flat_lds, "var(--c-amber)", "", -6),
+        ("compact (exp.)", flat_dt_exp, "var(--c-teal)", "5,3", 8),
+        ("list_directory", flat_ld, "var(--c-blue)", "", 4),
     ]
-    cat_max = max(cat_old, cat_cur, cat_ro)
-    cat_x0 = bx + 195
-    cat_max_w = 160
-    for idx, (clabel, cval, color, note) in enumerate(cat_rows):
-        cy = div_y + 38 + idx * 34
-        cw = (cval / cat_max) * cat_max_w
-        parts.append(f'<text class="label" x="{bx + 16}" y="{cy + 12}">{escape(clabel)}</text>')
-        parts.append(
-            f'<rect x="{cat_x0}" y="{cy}" width="{cw:.1f}" height="16" rx="3" fill="{color}" />'
+    for slabel, rows, color, dash, y_off in series:
+        pts = " ".join(
+            f"{sx(int(r['size'])):.1f},{sy(int(r['response_tokens'])):.1f}" for r in rows
         )
-        val_txt = f"{_fmt(cval)} tok" + (f" ({note})" if note else "")
+        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
         parts.append(
-            f'<text class="val" x="{cat_x0 + cw + 6:.1f}" y="{cy + 12}">{escape(val_txt)}</text>'
+            f'<polyline fill="none" stroke="{color}" stroke-width="2.2"'
+            f'{dash_attr} points="{pts}" />'
+        )
+        for r in rows:
+            cx, cy = sx(int(r["size"])), sy(int(r["response_tokens"]))
+            parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.6" fill="{color}" />')
+        end_y = sy(int(rows[-1]["response_tokens"])) + y_off
+        parts.append(
+            f'<text class="tick" x="{gx0 + gw + 8:.1f}" y="{end_y:.1f}" '
+            f'style="fill:{color};font-weight:600">{escape(slabel)}</text>'
         )
 
+    # --- Panel C (Bottom strip): Official upstream --read-only catalog reduction ---
+    cx, cy, cw, ch = 22, 292, 876, 74
+    parts.append(f'<rect class="panel" x="{cx}" y="{cy}" width="{cw}" height="{ch}" rx="8" />')
     parts.append(
-        f'<text class="note" x="24" y="{height - 28}">'
-        "Notes: Token counts are local tiktoken estimates over canonical JSON, not provider "
-        "billing usage. AI clients differ in forwarding text, structuredContent, or full results."
+        f'<text class="ptitle" x="{cx + 14}" y="{cy + 20}">'
+        "C. Official Upstream --read-only Mode (Tool Catalog Footprint, 0% Read-Response Change)"
         "</text>"
     )
+
+    cat_bar_x = cx + 228
+    cat_bar_max = 350
+    ro_w = (cat_ro / cat_cur) * cat_bar_max
+
     parts.append(
-        f'<text class="note" x="24" y="{height - 12}">'
-        "Experimental compact-tree (synthetic=true) is a local 1-line JSON indentation change to "
-        "2.4.3, not an upstream release. Source: benchmarks/filesystem/results*.json</text>"
+        f'<text class="label" x="{cx + 14}" y="{cy + 40}">'
+        f"Upstream 2.4.3 default ({cat_cur_tools} tools)</text>"
+    )
+    parts.append(
+        f'<rect x="{cat_bar_x}" y="{cy + 29}" width="{cat_bar_max}" height="14" rx="3" '
+        'fill="var(--c-amber)" />'
+    )
+    parts.append(
+        f'<text class="val" x="{cat_bar_x + cat_bar_max + 8}" y="{cy + 40}">'
+        f"{_fmt(cat_cur)} tok</text>"
+    )
+
+    parts.append(
+        f'<text class="label" x="{cx + 14}" y="{cy + 61}">'
+        f"Upstream 2.4.3 --read-only ({cat_ro_tools} tools)</text>"
+    )
+    parts.append(
+        f'<rect x="{cat_bar_x}" y="{cy + 50}" width="{ro_w:.1f}" height="14" rx="3" '
+        'fill="var(--c-blue)" />'
+    )
+    parts.append(
+        f'<text class="val" x="{cat_bar_x + ro_w + 8:.1f}" y="{cy + 61}">{_fmt(cat_ro)} tok</text>'
+    )
+    parts.append(
+        f'<text class="delta-blue" x="{cx + cw - 16}" y="{cy + 53}" text-anchor="end">'
+        f"{cat_ro_pct:.2f}% catalog tokens</text>"
+    )
+
+    # --- Footer notes ---
+    parts.append(
+        f'<text class="note" x="22" y="{height - 28}">'
+        "Local tiktoken estimates over canonical JSON (not provider billing). "
+        "Compact JSON is a local experimental 1-line edit to upstream 2.4.3 "
+        "(synthetic=true),</text>"
+    )
+    parts.append(
+        f'<text class="note" x="22" y="{height - 12}">'
+        "not an automatic MCPBudget optimization. Reproducible from measured JSON "
+        "via ./benchmarks/filesystem/reproduce.sh and generate_chart.py.</text>"
     )
     parts.append("</svg>\n")
     return "\n".join(parts)

@@ -7,12 +7,17 @@ Complete documentation for installing, configuring, running, and troubleshooting
 Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); installing it provides the **`mcpbudget`** CLI command and **`mcpbudget`** Python import namespace.
 
 ```sh
-# Install from PyPI (once v0.1.0 is published)
-python -m pip install mcpbudget-cli
+pip install mcpbudget-cli
 mcpbudget --version
 ```
 
-For reproducible lockfile installs from source with [uv](https://docs.astral.sh/uv/) (including the bundled examples and benchmark harness):
+Or try it without installing into a local environment using [uv](https://docs.astral.sh/uv/):
+
+```sh
+uvx --from mcpbudget-cli mcpbudget --version
+```
+
+For reproducible lockfile installs from source (including the bundled `examples/` and `benchmarks/filesystem/` harness):
 
 ```sh
 git clone https://github.com/jaguar41k/mcpbudget.git
@@ -21,27 +26,61 @@ uv sync --locked
 uv run --locked mcpbudget --version
 ```
 
-Or install from source, a built wheel (`mcpbudget_cli-0.1.0-py3-none-any.whl`), or a source archive (`mcpbudget_cli-0.1.0.tar.gz`) into a fresh virtual environment:
-
-```sh
-python -m venv .venv
-source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install .
-mcpbudget --version
-```
-
 ### Offline tokenizer cache
 
 `tiktoken` downloads public BPE vocabulary files on first use (outside MCP request timeouts). For offline or air-gapped CI, set `TIKTOKEN_CACHE_DIR` to a persistent directory and prefetch once while connected:
 
 ```sh
 export TIKTOKEN_CACHE_DIR="$PWD/.tiktoken-cache"
-uv run --locked python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"
+python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"
 ```
 
-## 2. Five-minute quickstart
+## 2. Quickstart
 
-From the repository root:
+### Standalone 60-second demo (no repository clone required)
+
+`mcpbudget-cli` bundles the local synthetic search server (`synthetic-search-v1`). In any empty directory:
+
+```sh
+cat <<'EOF' > workload.toml
+version = 1
+fixture = "synthetic-search-v1"
+allow_tools = ["search"]
+limits = [10, 100]
+max_growth_tokens = 0
+EOF
+
+mcpbudget benchmark -c workload.toml --allow-calls
+```
+
+Run individual revisions to check CI exit codes (`--revision baseline` exits `0`; `--revision inflated` fails budget with exit `1`; `--revision missing` fails correctness with exit `1`).
+
+### Audit your own MCP server (discovery-only)
+
+```sh
+cat <<'EOF' > mcpbudget.toml
+version = 1
+server_id = "my-mcp-server"
+
+[server]
+transport = "stdio"
+command = "python"
+args = ["path/to/your_server.py"]
+
+[tokenizer]
+encoding = "o200k_base"
+
+[budgets]
+max_growth_tokens = 50
+max_growth_percent = 10
+EOF
+
+mcpbudget inspect -c mcpbudget.toml
+mcpbudget snapshot -c mcpbudget.toml -o baseline.json
+mcpbudget check -c mcpbudget.toml --baseline baseline.json --json
+```
+
+### From a cloned repository checkout
 
 ```sh
 # 1. Inspect a local demo MCP server (discovery-only, never calls tools)
@@ -52,8 +91,7 @@ uv run --locked mcpbudget snapshot -c examples/demo.toml -o /tmp/demo-snapshot.j
 uv run --locked mcpbudget diff examples/baseline.json /tmp/demo-snapshot.json
 uv run --locked mcpbudget check -c examples/demo.toml --baseline examples/baseline.json --json
 
-# 3. Run the bundled synthetic response scaling demo (shows identical 106-token catalogs
-#    hiding both response bloat and a cheaper-but-incomplete response)
+# 3. Run the bundled synthetic response scaling demo across all 5 sizes (1..100)
 uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision baseline   # exit 0
 uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision inflated   # exit 1 (budget)
 uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision missing    # exit 1 (correctness)

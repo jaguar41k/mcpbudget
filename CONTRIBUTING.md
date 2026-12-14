@@ -26,6 +26,15 @@ If [Gitleaks](https://github.com/gitleaks/gitleaks) is installed locally, scan s
 gitleaks git --staged --redact --no-banner
 ```
 
+## Good places to start
+
+If you are looking for a focused first contribution:
+
+* **Onboarding UX:** Implement the proposed zero-config `mcpbudget demo` command ([docs/demo-command-proposal.md](docs/demo-command-proposal.md)) or a starter config generator (`mcpbudget init`).
+* **Declarative response adapters:** Add well-tested, non-executable extraction adapters in `src/mcpbudget/assertions.py` for common structured or tabular MCP tool outputs.
+* **Reproducible real-world benchmarks:** Contribute an isolated, synthetic-fixture benchmark harness under `benchmarks/` following [benchmarks/filesystem/](benchmarks/filesystem/README.md) and the candidate criteria in [docs/real-world-validation.md](docs/real-world-validation.md).
+* **CI ergonomics:** Add a Markdown table / GitHub Actions job-summary output formatter for PR comments while keeping `--json` compact and machine-readable.
+
 ## Contribution guidelines
 
 * **Synthetic local fixtures only:** Integration tests spawn local stdio processes and bind temporary loopback HTTP ports (`127.0.0.1`). Never point automated tests at hosted services or external APIs.

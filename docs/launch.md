@@ -1,136 +1,155 @@
-# Launch Strategy & Draft Materials (v0.1.0)
+# Post-Launch Discoverability & Adoption Kit (`v0.1.0`)
 
-Status: **Prepared locally only.** Nothing in this document has been published, submitted, or sent to any external maintainer or community. Obtain explicit owner approval and verify remote CI passes before publishing anything.
-
----
-
-## 1. GitHub repository metadata
-
-### Short description (116 chars)
-`Correctness-aware context token regression testing and reproducible response-scaling benchmarks for MCP servers.`
-
-### Recommended GitHub topics
-`mcp`, `model-context-protocol`, `token-budget`, `context-engineering`, `regression-testing`, `benchmarking`, `ci-cd`, `python`, `llm-tools`, `developer-tools`
+Status: **Prepared locally only.** Nothing in this document has been posted, submitted, or emailed externally. Obtain explicit owner approval before publishing to any community or list.
 
 ---
 
-## 2. GitHub v0.1.0 release notes
+## 1. Repository discoverability audit & recommendations
 
-Final copy-paste / `gh release create --notes-file` release notes are maintained in [docs/release-notes-v0.1.0.md](release-notes-v0.1.0.md). Keep both files aligned before tagging `v0.1.0`.
+Current GitHub state (`https://github.com/jaguar41k/mcpbudget`, inspected 2026-12-15):
+* **Visibility:** Public; CI (`ci.yml`, `context-budget.yml`, `publish-pypi.yml`) all green on `f9b51d9`.
+* **Current description:** `Correctness-aware context regression testing and reproducible token benchmarks for MCP servers.`
+* **Current homepage:** *(empty)*
+* **Current topics (10):** `ai-agents`, `benchmarking`, `context-engineering`, `developer-tools`, `llm`, `mcp`, `model-context-protocol`, `python`, `regression-testing`, `tokenization`
 
-Summary of key points included in [docs/release-notes-v0.1.0.md](release-notes-v0.1.0.md):
-* Discovery-only catalog inspection, snapshots, diffs, and budget gates (`inspect`, `snapshot`, `diff`, `check`) with `0 / 1 / 2` exit codes.
-* Generalized correctness-aware workload engine (`workload run`, `workload diff`, `workload check`) with non-executable declarative extraction adapters and assertions.
-* Isolated real-world Filesystem Server benchmark (`benchmarks/filesystem/`) separating unmodified upstream releases (`2026.8.31`, `2.4.3`, `2.4.3 --read-only`) from the local experimental compact-tree variant (`synthetic = true`).
-* Pre-release security audit and hardening (`docs/security-audit.md`: 7 security fixes, 9 regression tests, 157 tests across Python 3.11–3.14, 0 Bandit issues, 0 `pip-audit` vulnerabilities, 0 Gitleaks leaks).
-* Clear installation via PyPI distribution `mcpbudget-cli` (providing the `mcpbudget` CLI and Python namespace, distinct from unrelated `mcp-budget`), GitHub Release wheel/sdist, or source, plus accurate caveats on estimated tokens, client forwarding views, and OS/container memory bounds on **both** the MCPBudget client process and external server containers.
+### Recommended GitHub settings updates
+
+* **SEO-friendly description (109 chars — action-oriented & searchable):**
+  `Catch MCP token regressions in CI with local tiktoken budgets and declarative correctness assertions.`
+* **Homepage URL:**
+  `https://pypi.org/project/mcpbudget-cli/`
+* **Recommended GitHub topics (12):**
+  `mcp`, `model-context-protocol`, `mcp-server`, `context-engineering`, `token-budget`, `regression-testing`, `benchmarking`, `ci-cd`, `python`, `cli`, `developer-tools`, `ai-agents`
+* **GitHub Discussions:** Consider enabling **Discussions** (`Settings -> General -> Features -> Discussions`) for benchmark proposals and Q&A once external traffic arrives.
+
+### Recommended GitHub Social Preview (`1280 × 640` PNG)
+
+Upload under `Settings -> General -> Social preview`:
+* **Canvas:** Dark slate `#0d1117` with `#30363d` hairline border (readable on X, HN, Reddit, Slack, and Discord embeds).
+* **Left 60%:**
+  * Wordmark: `MCPBudget` (`v0.1.0` pill, `pip install mcpbudget-cli` monospace strip).
+  * Headline: **Catch MCP token regressions before they reach production.**
+  * Subline: *Less context is only better when the required information is preserved.*
+* **Right 40%:** Compact terminal card showing the 3 synthetic outcomes at limit 100 (`baseline: 3,943 tok PASS`, `inflated: 10,643 tok FAIL budget`, `missing: 3,904 tok FAIL correctness`) plus a teal metric badge (`-48.10%` measured in local Filesystem Server compact-JSON experiment, `35/35 assertions passed`).
+
+### Clear contribution entry points & beginner-friendly issue proposals
+
+*Do not open artificial placeholder issues just to pad activity. Open these only as genuine tracked roadmap items you intend to accept PRs for:*
+
+1. **`feat(cli): add zero-config mcpbudget demo command`** (`good first issue`, `dx`) — Implement [docs/demo-command-proposal.md](demo-command-proposal.md) so new users can run `mcpbudget demo` right after `pip install mcpbudget-cli` without creating a `workload.toml` file.
+2. **`feat(cli): add mcpbudget init to scaffold discovery-only mcpbudget.toml`** (`good first issue`, `dx`) — Generate a commented starter `mcpbudget.toml` for stdio or Streamable HTTP servers with safe default budgets.
+3. **`feat(reporting): add Markdown summary output for GitHub Actions job summaries`** (`good first issue`, `ci`) — Add a concise Markdown table renderer for `check`, `diff`, and `workload diff` suitable for `$GITHUB_STEP_SUMMARY` or PR comments while preserving compact `--json` stdout.
+4. **`benchmarks: add isolated real-world workload for Candidate 2 (local stubbed GitHub MCP or Chrome DevTools MCP)`** (`help wanted`, `benchmarks`) — Follow the synthetic-fixture, `--network=none` container methodology in `benchmarks/filesystem/` and [docs/real-world-validation.md](real-world-validation.md).
 
 ---
 
-## 3. Show HN submission draft
+## 2. Launch drafts
+
+All drafts follow three rules:
+1. Lead with concrete, reproducible engineering measurements—never "please star this repo."
+2. Clearly disclose that **MCPBudget currently measures and detects regressions; it does not automatically optimize or rewrite MCP server traffic.**
+3. Respect each community's verified submission guidelines.
+
+### A. Show HN submission
+
+*Verified HN Show HN rules: Title must start with `Show HN:`, plain and specific, no hype/exclamation marks; must be something people can immediately try (`pip install mcpbudget-cli` + 60-second standalone demo); author should write/edit in their own voice, stay present to answer questions, and never solicit upvotes.*
+
+**URL:** `https://github.com/jaguar41k/mcpbudget`
 
 **Title:**
-`Show HN: MCPBudget – Correctness-aware context token regression testing for MCP servers`
+`Show HN: MCPBudget – Correctness-aware token regression testing for MCP servers`
 
-**Body:**
-> I built MCPBudget (`v0.1.0`, MIT, Python 3.11+) to test MCP servers for response-size regressions without letting dropped or truncated records pass as "token savings."
+**First comment (post immediately after submitting, adapted in your own voice):**
+> Hi HN — I built MCPBudget (`pip install mcpbudget-cli`, MIT, Python 3.11+) after noticing a gap when testing MCP servers in CI: schema-only token counters only check `tools/list`, and naive response-size caps can pass when a bug silently drops records.
 >
-> Most existing MCP token tools only audit `tools/list` schema definitions. That misses two real failure modes in production MCP servers:
-> 1. **Silent response bloat with an identical schema:** a projection or formatting change adds fields to every returned record while `tools/list` stays byte-identical.
-> 2. **Cheaper-but-incomplete responses:** dropping rows or truncating pagination lowers token counts and passes naive size ceilings while losing required records.
+> MCPBudget separates discovery-only catalog checks (`inspect`, `snapshot`, `diff`, `check`) from explicitly opted-in, allowlisted workload runs (`workload run|diff|check --allow-calls`) that validate declarative record assertions (exact counts, required fields, duplicates, ordered/unordered IDs, nested trees, cross-page completeness) alongside local `tiktoken` serialization estimates—no LLM calls or API keys needed.
 >
-> MCPBudget separates discovery-only catalog budgets (`inspect`, `snapshot`, `diff`, `check`) from explicitly opt-in, allowlisted workload runs (`workload run`, `workload diff`, `workload check`) that validate declarative record assertions (exact counts, required fields, duplicate IDs, ordered/unordered IDs, nested tree paths, cross-page uniqueness) alongside local `tiktoken` serialization estimates (`o200k_base` / `cl100k_base`) and `0 / 1 / 2` CI exit codes.
+> To test it on a real upstream server, I ran pinned releases of the official `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) inside `--network=none --read-only` non-root Docker containers across deterministic fixtures (`1–500` files, 52-char names, 3-level nested trees):
+> - Across `2026.8.31 -> 2.4.3`, read response text tokens stayed completely flat (`+0`), while the tool catalog grew `+52.87%` (`2,841 -> 4,343` tokens, `14 -> 16` tools). Upstream's `--read-only` mode cuts the `2.4.3` catalog by `-37.53%` (`4,343 -> 2,713` tokens) with identical read responses.
+> - Upstream populates both `content[0].text` and `structuredContent.content`. On 500 flat files, `directory_tree` is `27,027` estimated serialized `CallToolResult` tokens (`11,002` raw text, `13,506` escaped `structuredContent`)—`3.00×` more than `list_directory` (`9,021`).
+> - In a clearly labeled local experimental modification to `2.4.3` changing `JSON.stringify(treeData, null, 2)` to `JSON.stringify(treeData)`, `directory_tree@500` dropped from `27,027` to `14,026` tokens (`-48.10%`; raw text `-45.44%`, `11,002 -> 6,003`) while passing all 35/35 configured tree assertions.
 >
-> To test it on a real server, we ran pinned upstream `@modelcontextprotocol/server-filesystem` (`2026.8.31` and `2.4.3`) inside `--network=none --read-only` non-root Docker containers on deterministic fixtures (`1–500` files, short & 52-char filenames, nested 3-level trees):
-> - Across `2026.8.31 -> 2.4.3`, per-record response text tokens stayed completely flat (`+0`), while the catalog grew `+52.87%` (`2,841 -> 4,343` tokens, `14 -> 16` tools) and protocol `2026-07-28` added a fixed `+5`-token `"resultType":"complete"` envelope field. Upstream's `--read-only` mode cuts the `2.4.3` catalog by `-37.53%` (`4,343 -> 2,713` tokens) with identical read outputs.
-> - Upstream returns the full listing in both `content[0].text` and `structuredContent.content`. For `directory_tree` on 500 flat files, raw text is `11,002` tokens, escaped `structuredContent` is `13,506`, and the serialized `CallToolResult` is `27,027` (`3.00×` more than `list_directory`'s `9,021` for the same 500 filenames).
-> - A clearly labeled local experimental 1-line patch removing 2-space indentation in `directory_tree` (`JSON.stringify(treeData, null, 2)` -> `JSON.stringify(treeData)`) cut serialized `CallToolResult` tokens from `27,027` to `14,026` (`-48.10%`; raw text `-45.44%`, `11,002 -> 6,003`) while passing 100% of tree correctness assertions.
+> Important disclosures: MCPBudget currently measures and gates regressions—it does not automatically optimize MCP traffic. Token counts are local `tiktoken` estimates over canonical JSON (not provider billing), different MCP clients forward different views of `CallToolResult`, and evaluating untrusted servers still requires OS/container memory and network limits on both the server and the MCPBudget client process because the official MCP SDK buffers single messages prior to post-decode size checks.
 >
-> Caveats: these are local serialized token estimates (not provider billing), different AI clients forward different response views, and for untrusted servers you must enforce OS/container memory and network limits on both the external server and the MCPBudget client process because the official MCP SDK buffers single messages prior to post-decode byte limits.
+> You can try the 3-case synthetic demo in ~60 seconds without cloning (`pip install mcpbudget-cli`, write a 5-line `workload.toml`, run `mcpbudget benchmark -c workload.toml --allow-calls`), or reproduce the full Docker Filesystem Server benchmark with `./benchmarks/filesystem/reproduce.sh`.
 >
-> Repo + one-command Docker reproduction script (`./benchmarks/filesystem/reproduce.sh`): https://github.com/jaguar41k/mcpbudget
->
-> Would love critical feedback on the assertion model, measurement boundary, and which real MCP server workloads would actually earn a place in your CI.
+> I'd really appreciate critical feedback on the declarative assertion model, what response formats trip you up in real MCP servers, and whether a zero-config `mcpbudget demo` command would help onboarding.
 
 ---
 
-## 4. Technical Reddit post draft (`r/mcp` / `r/LocalLLaMA`)
+### B. Reddit technical discussion post (`r/mcp` / `r/LocalLLaMA`)
+
+*Community check: `r/mcp` welcomes technical benchmarks and open-source MCP tooling posts with concrete measurements and honest caveats; avoid cross-posting rapidly or promotional language.*
 
 **Title:**
-`Measuring MCP tool response scaling without rewarding dropped records (open-source CLI + Filesystem Server benchmark)`
+`Measured the official Filesystem MCP Server across 1–500 files: 2-space JSON indentation accounts for ~45–48% of directory_tree tokens`
 
 **Body:**
-> While building CI checks for MCP servers, we kept running into a gap: schema-only token counters catch `tools/list` bloat, but two servers with byte-identical catalogs can differ by 2–5× in response tokens — and a response-size ceiling alone will happily celebrate a bug that silently drops records.
+> While building CI regression tests for MCP servers, I ran into two problems that schema-only token counters miss:
+> 1. Two server revisions with byte-identical `tools/list` schemas can differ by 2–3× in runtime response tokens.
+> 2. A naive token ceiling passes when a bug silently truncates pagination or drops rows—looking like a "token savings" win while breaking callers.
 >
-> We built **MCPBudget** (`v0.1.0`, MIT, Python 3.11+, local `tiktoken`, no LLM/API keys needed):
-> - Discovery-only catalog snapshots, diffs, and budget checks (`mcpbudget inspect|snapshot|diff|check`)
-> - Opt-in, allowlisted workload runner (`mcpbudget workload run|diff|check --allow-calls`) pairing parameterized scaling sizes with declarative assertions (exact counts, required fields, duplicate detection, ordered/unordered IDs, nested trees, cross-page completeness)
-> - Deterministic JSON/CSV reports and `0 / 1 / 2` exit codes for GitHub Actions
+> I built an open-source CLI called **MCPBudget** (`pip install mcpbudget-cli`, MIT, Python 3.11+, local `tiktoken`, no LLM/API keys) to pair token budgets with declarative correctness assertions (`count`, `required_fields`, duplicate detection, ordered/unordered IDs, nested trees, cross-page uniqueness) and `0 / 1 / 2` CI exit codes. To be clear upfront: it **measures and catches regressions**—it does not automatically optimize or proxy MCP traffic.
 >
-> We benchmarked pinned upstream `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) in isolated `--network=none --read-only` Docker containers across `1–500` synthetic files (`o200k_base` estimated serialized tokens, 35/35 assertions passed):
+> Here is what it measured on pinned releases of the official `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) inside `--network=none --read-only` Docker containers across deterministic synthetic fixtures (`1–500` files, 35/35 assertions passed across 5 trials):
 >
-> - **Upstream stability:** `2026.8.31 -> 2.4.3` had `0` raw text-token regression across all 35 cells; the catalog grew `2,841 -> 4,343` tokens (`+52.87%`), and passing `--read-only` reduces it to `2,713` (`-37.53%`).
-> - **Operation & representation cost (`500` flat files):** `list_directory` = `9,021` wire tokens (`4,499` text), `list_directory_with_sizes` = `14,561` wire tokens (`7,268` text), `directory_tree` = `27,027` wire tokens (`11,002` text, `13,506` `structuredContent`). Because upstream duplicates output in both `content[0].text` and `structuredContent.content`, client projection choice matters significantly.
-> - **Local experimental check (clearly separate from upstream):** Changing `JSON.stringify(treeData, null, 2)` to compact `JSON.stringify(treeData)` reduced `directory_tree@500` from `27,027` to `14,026` wire tokens (`-48.10%`) and `11,002` to `6,003` raw text tokens (`-45.44%`) while preserving every path, type, parent, and depth assertion.
+> * **Official `--read-only` flag (`2.4.3`):** Cuts tool catalog tokens from `4,343` to `2,713` (**-37.53%**, 16 -> 10 tools) with **0%** change in read responses.
+> * **Upstream `2026.8.31 -> 2.4.3`:** Per-record read text tokens were completely flat (`+0`); catalog grew `2,841 -> 4,343` (`+52.87%`, 14 -> 16 tools).
+> * **Operation & representation cost (`500` flat files, `o200k_base`):** Upstream sends full output in both `content[0].text` and `structuredContent.content`. `directory_tree` costs `27,027` full `CallToolResult` tokens (`11,002` raw text, `13,506` `structuredContent`) vs. `9,021` (`4,499` raw text) for `list_directory`.
+> * **Local experimental check (NOT upstream):** Replacing `JSON.stringify(treeData, null, 2)` with `JSON.stringify(treeData)` on `2.4.3` cut `directory_tree@500` from `27,027` to `14,026` serialized tokens (**-48.10%**) and raw text from `11,002` to `6,003` (**-45.44%**) while passing all configured tree assertions.
 >
-> Everything is reproducible locally via `./benchmarks/filesystem/reproduce.sh` (synthetic fixtures only, never touches host files). Honest limitations (estimated serialized tokens vs. provider billing, client projection differences, post-decode SDK buffering) are documented in `SECURITY.md` and `benchmarks/filesystem/methodology.md`.
+> Caveats: these are local serialized `tiktoken` estimates (not provider billing), different MCP hosts forward different subsets of `CallToolResult`, and untrusted servers require container + client memory isolation due to official MCP SDK pre-decode buffering.
 >
-> Link: https://github.com/jaguar41k/mcpbudget
+> Repo + full raw JSON/CSV artifacts + one-command Docker reproduction (`./benchmarks/filesystem/reproduce.sh`): https://github.com/jaguar41k/mcpbudget
+>
+> Curious what MCP servers people are seeing the worst runtime response bloat on—happy to prioritize the next isolated benchmark harness around real pain points.
 
 ---
 
-## 5. Constructive upstream issue / PR proposal draft for `modelcontextprotocol/servers` (`src/filesystem`)
+### C. GitHub Discussions / Release introduction
 
-*Do not submit without checking current open issues/PRs on `modelcontextprotocol/servers` and obtaining owner approval. Any upstream contribution must stand on its own without requiring MCPBudget.*
-
-**Title:**
-`filesystem: optional or compact JSON formatting for directory_tree reduces response tokens ~45–48%`
+**Title:** `Introducing MCPBudget v0.1.0 — Correctness-aware token regression testing for MCP servers`
 
 **Body:**
-> ### Context
-> In `src/filesystem/server.ts` (`@modelcontextprotocol/server-filesystem@2.4.3`), `directory_tree` formats its output with 2-space pretty-printing (`JSON.stringify(treeData, null, 2)`). When returned over MCP, the string is sent in `content[0].text` and repeated in `structuredContent.content`.
+> MCPBudget `v0.1.0` is now published on PyPI (`pip install mcpbudget-cli`) and GitHub Releases.
 >
-> ### Reproducible local measurement
-> Using synthetic deterministic directory fixtures (`1` to `500` flat files, and 3-level nested trees of `10–100` files + `15` directories) measured with `tiktoken` `o200k_base` (`encode_ordinary`) on `v2.4.3`:
+> **Why this exists:** Less context is only better when the required information is preserved. MCPBudget pairs local `tiktoken` token budgets with non-executable declarative correctness assertions so CI catches both response bloat behind unchanged schemas and cheaper responses that drop or duplicate records.
 >
-> | Fixture | View | Current (`null, 2`) | Compact (`JSON.stringify(treeData)`) | Delta |
-> | --- | --- | ---: | ---: | ---: |
-> | Flat 500 files | Raw `content[0].text` | 11,002 | 6,003 | **-45.44%** |
-> | Flat 500 files | `structuredContent` | 13,506 | 7,005 | **-48.13%** |
-> | Flat 500 files | Full serialized `CallToolResult` | 27,027 | 14,026 | **-48.10%** |
-> | Nested 100 files (115 nodes) | Raw `content[0].text` | 2,607 | 1,422 | **-45.45%** |
-> | Nested 100 files (115 nodes) | Full serialized `CallToolResult` | 6,477 | 3,285 | **-49.28%** |
+> **What `v0.1.0` does (and doesn't do):**
+> * **Does:** Discovery-only catalog snapshots/diffs/checks (`inspect`, `snapshot`, `diff`, `check`), opt-in allowlisted workload runs with declarative assertions and repeated-trial timing (`workload run|diff|check`), clean `0 / 1 / 2` CI exit codes, and reproducible JSON/CSV reports.
+> * **Does not (yet):** Automatically optimize or rewrite MCP responses at runtime, or replace OS/container isolation when running untrusted MCP servers (see `SECURITY.md`).
 >
-> (These are local `o200k_base` estimates; actual client/model token counts depend on which content view the host forwards.)
+> **Reproducible Filesystem Server findings (`benchmarks/filesystem/`):**
+> * Official `--read-only` flag on `@modelcontextprotocol/server-filesystem@2.4.3`: **-37.53%** catalog tokens (`4,343 -> 2,713`) with identical read outputs.
+> * Local experimental compact JSON edit to `directory_tree` (`synthetic=true`): **-48.10%** full serialized tokens (`27,027 -> 14,026`) and **-45.44%** raw text tokens (`11,002 -> 6,003`) on 500 files with 35/35 assertions passing.
 >
-> ### Proposal
-> Would maintainers be open to either:
-> 1. Compacting `directory_tree` JSON output (`JSON.stringify(treeData)`) by default (updating the tool description to remove `"formatted with 2-space indentation"`), or
-> 2. Adding an opt-in parameter / CLI flag if human readability in raw text logs is relied upon by existing tests/users?
->
-> Happy to open a minimal PR with unit tests in `src/filesystem` (no external tools or dependencies required) if maintainers confirm the preferred backward-compatibility behavior.
+> Feedback welcome on:
+> 1. Additional declarative response-extraction adapters you need for your servers.
+> 2. Candidate MCP servers for the next reproducible benchmark harness.
+> 3. Onboarding friction (we're tracking a zero-config `mcpbudget demo` command in `docs/demo-command-proposal.md`).
 
 ---
 
-## 6. Relevant awesome lists & directories
+### D. Verified awesome-list submission draft
 
-Check each repository's contribution guidelines and category eligibility before submitting (only after `v0.1.0` is publicly released and remote CI is green):
+*Community eligibility check (verified 2026-12-15):*
+* **`punkpeye/awesome-mcp-devtools` — ELIGIBLE (`## Testing Tools` section):** Dedicated to MCP SDKs, devtools, and testing utilities. Matches exact bullet format (`- [Name](url) 🐍 - Description`).
+* **`punkpeye/awesome-mcp-servers` — DO NOT SUBMIT:** Strictly for installable MCP servers (requires a Glama MCP server listing backlink). MCPBudget is a CLI regression-testing tool for MCP servers, not an MCP server itself.
 
-1. `punkpeye/awesome-mcp-servers` — check whether a Testing / Developer Tools / Benchmarking section exists; skip if strictly server-only.
-2. `punkpeye/awesome-mcp-clients` / MCP ecosystem tooling lists — check developer/testing utility categories.
-3. `modelcontextprotocol` community newsletters (`Glama MCP Newsletter`, `MCP Newsletter`) — pitch the reproducible Filesystem Server measurement methodology rather than promotional product copy.
+**Draft PR entry for `punkpeye/awesome-mcp-devtools` (under `## Testing Tools`, alphabetical order):**
+```markdown
+- [MCPBudget](https://github.com/jaguar41k/mcpbudget) 🐍 - Correctness-aware context token regression testing and reproducible response-scaling benchmarks for MCP servers in CI (local `tiktoken`, declarative assertions, `0/1/2` exit codes).
+```
 
 ---
 
-## 7. Prioritized early-adopter outreach plan
+### E. Short benchmark-focused announcement (X / Bluesky / LinkedIn / MCP newsletters)
 
-Principle: **Lead with reproducible fixes and open technical value, never cold promotional spam.**
-
-1. **Stage 1 — Public release & self-verification (Week 1):**
-   * Verify Ubuntu/macOS/Windows GitHub Actions CI green on `https://github.com/jaguar41k/mcpbudget`, enable GitHub Private Vulnerability Reporting, publish the `v0.1.0` GitHub Release (with `mcpbudget_cli-0.1.0-py3-none-any.whl`, `mcpbudget_cli-0.1.0.tar.gz`, and `SHA256SUMS`), configure the pending PyPI Trusted Publisher for `mcpbudget-cli`, and manually trigger `.github/workflows/publish-pypi.yml`.
-2. **Stage 2 — Single technical write-up (Week 1–2):**
-   * Publish one Show HN post and one technical `r/mcp` thread linking directly to `benchmarks/filesystem/README.md` and `reproduce.sh`. Ask specifically for independent reproductions and feedback on false positives/negatives.
-3. **Stage 3 — One upstream contribution (Week 2–3, with owner approval):**
-   * Check open issues/PRs on `modelcontextprotocol/servers` and, if relevant, open the constructive `directory_tree` formatting discussion above (ensuring any patch needs zero dependency on MCPBudget).
-4. **Stage 4 — Follow-on real-world validations (Week 3–4, with owner approval):**
-   * Validate Candidates 2 (`github/github-mcp-server` against local loopback stub) and 3 (`ChromeDevTools/chrome-devtools-mcp` against local HTML fixture) from [docs/real-world-validation.md](real-world-validation.md), incorporating early community feedback on assertion ergonomics.
+> Benchmarked the official MCP Reference Filesystem Server (`v2.4.3`) across 1–500 synthetic files in isolated `--network=none` Docker containers using MCPBudget (`pip install mcpbudget-cli`):
+>
+> • Official `--read-only` cuts tool catalog tokens **-37.53%** (`4,343 -> 2,713` `o200k_base`) with 0% change to read responses.
+> • A local experimental 1-line compact-JSON edit to `directory_tree` (`JSON.stringify(treeData)`) cut 500-file serialized responses **-48.10%** (`27,027 -> 14,026`; raw text **-45.44%**) while passing all 35/35 tree correctness assertions.
+>
+> MCPBudget measures & gates MCP context regressions in CI (no auto-optimization, no LLM calls—local `tiktoken` estimates + declarative record assertions so dropped rows fail instead of looking like "token savings").
+>
+> Full data & Docker reproducer: https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md
