@@ -15,6 +15,7 @@ from typing import Any
 
 CLI = Path(sys.executable).with_name("mcpbudget.exe" if os.name == "nt" else "mcpbudget")
 REPO_ROOT = Path(__file__).resolve().parents[2]
+FS_BASELINE = REPO_ROOT / "tests" / "fixtures" / "filesystem-v2.json"
 FS_BENCH = REPO_ROOT / "benchmarks" / "filesystem"
 
 
@@ -52,12 +53,12 @@ def test_c1_offline_check_rejects_changed_expected_count_with_exit_2(tmp_path: P
         "-c",
         "stale.toml",
         "--baseline",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--current",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--json",
     )
-    _assert_exit2_json_error(proc, "incompatible")
+    _assert_exit2_json_error(proc, "config")
 
 
 def test_c1_offline_check_rejects_changed_scenario_name_tool_sizes_args_and_extract(
@@ -65,7 +66,7 @@ def test_c1_offline_check_rejects_changed_scenario_name_tool_sizes_args_and_extr
 ) -> None:
     (tmp_path / "manifest.json").write_bytes((FS_BENCH / "manifest.json").read_bytes())
     orig_toml = (FS_BENCH / "workload.toml").read_text(encoding="utf-8")
-    baseline = FS_BENCH / "results.json"
+    baseline = FS_BASELINE
 
     mutations = {
         "renamed_scenario": orig_toml.replace(
@@ -128,9 +129,9 @@ def test_c1_offline_check_allows_intentional_budget_only_policy_changes(tmp_path
         "-c",
         "tight.toml",
         "--baseline",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--current",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--json",
     )
     assert proc_fail.returncode == 1, (proc_fail.stdout, proc_fail.stderr)
@@ -147,9 +148,9 @@ def test_c1_offline_check_allows_intentional_budget_only_policy_changes(tmp_path
         "-c",
         "loose.toml",
         "--baseline",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--current",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--json",
     )
     assert proc_pass.returncode == 0, (proc_pass.stdout, proc_pass.stderr)
@@ -160,7 +161,7 @@ def test_c1_offline_check_allows_intentional_budget_only_policy_changes(tmp_path
 
 
 def test_c4_empty_results_and_missing_row_return_exit_2_json(tmp_path: Path) -> None:
-    orig_data = json.loads((FS_BENCH / "results.json").read_text(encoding="utf-8"))
+    orig_data = json.loads((FS_BASELINE).read_text(encoding="utf-8"))
 
     empty_data = copy.deepcopy(orig_data)
     for sc in empty_data["scenarios"]:
@@ -194,7 +195,7 @@ def test_c4_empty_results_and_missing_row_return_exit_2_json(tmp_path: Path) -> 
         "-c",
         FS_BENCH / "workload.toml",
         "--baseline",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--current",
         missing_file,
         "--json",
@@ -203,7 +204,7 @@ def test_c4_empty_results_and_missing_row_return_exit_2_json(tmp_path: Path) -> 
 
 
 def test_c11_malformed_timing_string_rejected_before_csv_write(tmp_path: Path) -> None:
-    bad_data = json.loads((FS_BENCH / "results.json").read_text(encoding="utf-8"))
+    bad_data = json.loads((FS_BASELINE).read_text(encoding="utf-8"))
     sc_name = bad_data["scenarios"][0]["name"]
     bad_data["timing"]["scenarios"][sc_name]["1"]["round_trip_ms"]["p50"] = "=1+1"
     bad_file = tmp_path / "timing_formula.json"
@@ -217,7 +218,7 @@ def test_c11_malformed_timing_string_rejected_before_csv_write(tmp_path: Path) -
         "-c",
         FS_BENCH / "workload.toml",
         "--baseline",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--current",
         bad_file,
         "--csv",
@@ -249,9 +250,9 @@ def test_c6_outputs_cannot_overwrite_resolved_fixture_manifest(tmp_path: Path) -
                 "-c",
                 "workload.toml",
                 "--baseline",
-                FS_BENCH / "results.json",
+                FS_BASELINE,
                 "--current",
-                FS_BENCH / "results.json",
+                FS_BASELINE,
                 flag,
                 target,
                 "--json",
@@ -365,9 +366,9 @@ def test_c6_hardlink_and_relative_symlink_collision_blocked(tmp_path: Path) -> N
             "-c",
             "workload.toml",
             "--baseline",
-            FS_BENCH / "results.json",
+            FS_BASELINE,
             "--current",
-            FS_BENCH / "results.json",
+            FS_BASELINE,
             "-o",
             target,
             "--json",
@@ -395,9 +396,9 @@ def test_c1_pagination_change_and_incompatible_check_never_writes_outputs(tmp_pa
         "-c",
         "paged.toml",
         "--baseline",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "--current",
-        FS_BENCH / "results.json",
+        FS_BASELINE,
         "-o",
         out_json,
         "--csv",
@@ -430,21 +431,24 @@ raise SystemExit(1)
     start = stale_toml.index("args = [")
     end = stale_toml.index("]", start) + 1
     stale_toml = stale_toml[:start] + 'args = ["marker_server.py"]' + stale_toml[end:]
-    (tmp_path / "stale_live.toml").write_text(stale_toml, encoding="utf-8")
-
-    proc = _run_cli(
-        tmp_path,
-        "workload",
-        "check",
-        "-c",
-        "stale_live.toml",
-        "--baseline",
-        FS_BENCH / "results.json",
-        "--allow-calls",
-        "--json",
-    )
-    _assert_exit2_json_error(proc, "incompatible")
-    assert not marker.exists()
+    for config, reason in [
+        (stale_toml, "config"),
+        (stale_toml.replace("expected_count = 9999", "count_equals_size = false"), "incompatible"),
+    ]:
+        (tmp_path / "stale_live.toml").write_text(config, encoding="utf-8")
+        proc = _run_cli(
+            tmp_path,
+            "workload",
+            "check",
+            "-c",
+            "stale_live.toml",
+            "--baseline",
+            FS_BASELINE,
+            "--allow-calls",
+            "--json",
+        )
+        _assert_exit2_json_error(proc, reason)
+        assert not marker.exists()
 
 
 def test_secondary_checks_and_opt_in_channel_parity_end_to_end(tmp_path: Path) -> None:

@@ -1,6 +1,7 @@
 """Unit tests for generalized workload config, statistics, baselines, and compatibility."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from mcpbudget.suite import (
     SERIALIZATION_ID,
     WorkloadBaseline,
     WorkloadBudget,
+    WorkloadExecutionPlan,
     compare_workloads,
     load_suite_config,
     nearest_rank_percentile,
@@ -75,6 +77,8 @@ def _baseline_payload(**overrides: Any) -> dict[str, Any]:
         "fixture_id": "fix-v1",
         "fixture_fingerprint": fp,
         "allowed_tools": ["search"],
+        "max_response_bytes": 524288,
+        "request_timeout_seconds": 15.0,
         "catalog": {
             "tool_count": 1,
             "total_schema_tokens": 100,
@@ -89,8 +93,13 @@ def _baseline_payload(**overrides: Any) -> dict[str, Any]:
                 "name": "basic",
                 "tool": "search",
                 "sizes": [10],
-                "extract_fingerprint": fp,
-                "assert_fingerprint": fp,
+                "run_budget": {},
+                "extract_fingerprint": (
+                    "05ba9d581ba8eab353878e7174b877292dc554490be4f54fd27e4fec9295b5b0"
+                ),
+                "assert_fingerprint": (
+                    "371810dc4b5e3f8475a27b48a624fa434d3780d65fd66d527a3c4b88beda69b5"
+                ),
                 "results": [
                     {
                         "size": 10,
@@ -106,6 +115,23 @@ def _baseline_payload(**overrides: Any) -> dict[str, Any]:
                         "valid_record_count": 10,
                         "tokens_per_useful_result": 20.0,
                         "step_tokens": None,
+                        "size_stable_across_trials": True,
+                        "content_stable_across_trials": True,
+                        "trials": [
+                            dict(
+                                response_tokens=200,
+                                response_bytes=800,
+                                structured_tokens=100,
+                                structured_bytes=400,
+                                text_tokens=100,
+                                returned_record_count=10,
+                                valid_record_count=10,
+                                errors=[],
+                                secondary_counts={},
+                                content_group=0,
+                            )
+                            for _ in range(3)
+                        ],
                         "deterministic_across_trials": True,
                         "response_tokens_min": 200,
                         "response_tokens_median": 200,
@@ -241,14 +267,16 @@ def test_baseline_atomic_write_omit_timing_and_strict_read(tmp_path: Path) -> No
         read_workload_baseline(bad_json)
     assert err.value.code == "baseline"
 
-    v2 = tmp_path / "v2.json"
-    v2.write_text(json.dumps({**payload, "benchmark_version": 2}), encoding="utf-8")
-    with pytest.raises(InspectionError) as v2_err:
-        read_workload_baseline(v2)
-    assert v2_err.value.code == "incompatible"
+    future = tmp_path / "future.json"
+    future.write_text(json.dumps({**payload, "benchmark_version": 999}), encoding="utf-8")
+    with pytest.raises(InspectionError) as future_err:
+        read_workload_baseline(future)
+    assert future_err.value.code == "incompatible"
 
 
-def test_cross_revision_comparison_allows_version_change_and_rejects_incompatibilities() -> None:
+def test_cross_revision_comparison_allows_version_change_and_rejects_incompatibilities(
+    comparison_plan: WorkloadExecutionPlan,
+) -> None:
     base = WorkloadBaseline.model_validate(_baseline_payload())
     upgraded_payload = _baseline_payload(server_version="2.0.0", revision="rev-2")
     upgraded_payload["timing"]["startup_ms"] = 999.0
@@ -256,8 +284,11 @@ def test_cross_revision_comparison_allows_version_change_and_rejects_incompatibi
     diff = compare_workloads(
         base,
         upgraded,
-        default_budget=WorkloadBudget(max_growth_tokens=0, max_growth_percent=0.0),
         enforce_budgets=True,
+        plan=replace(
+            comparison_plan,
+            default_budget=WorkloadBudget(max_growth_tokens=0, max_growth_percent=0.0),
+        ),
     )
     assert diff["passed"] is True
     assert diff["baseline_server_version"] == "1.0.0"
@@ -278,7 +309,9 @@ def test_cross_revision_comparison_allows_version_change_and_rejects_incompatibi
     assert args_err.value.code == "incompatible"
 
 
-def test_comparison_distinguishes_budget_and_correctness_regressions() -> None:
+def test_comparison_distinguishes_budget_and_correctness_regressions(
+    comparison_plan: WorkloadExecutionPlan,
+) -> None:
     base = WorkloadBaseline.model_validate(_baseline_payload())
 
     inflated_payload = _baseline_payload(server_version="2.0.0")
@@ -288,12 +321,14 @@ def test_comparison_distinguishes_budget_and_correctness_regressions() -> None:
     inf_row_data["response_tokens_median"] = 250
     inf_row_data["response_tokens_max"] = 250
     inf_row_data["tokens_per_useful_result"] = 25.0
+    for trial in inf_row_data["trials"]:
+        trial["response_tokens"] = 250
     inflated = WorkloadBaseline.model_validate(inflated_payload)
     inf_cmp = compare_workloads(
         base,
         inflated,
-        default_budget=WorkloadBudget(max_growth_percent=10.0),
         enforce_budgets=True,
+        plan=replace(comparison_plan, default_budget=WorkloadBudget(max_growth_percent=10.0)),
     )
     assert inf_cmp["passed"] is False
     inf_row = inf_cmp["scenarios"][0]["results"][0]
@@ -311,15 +346,17 @@ def test_comparison_distinguishes_budget_and_correctness_regressions() -> None:
     broken_row["response_tokens_max"] = 150
     broken_row["tokens_per_useful_result"] = None
     broken_row["correct"] = False
-    broken_row["errors"] = ["count", "ids_or_order"]
+    broken_row["errors"] = ["duplicates"]
     broken_row["failure_reasons"] = ["correctness"]
     broken_row["passed"] = False
+    for trial in broken_row["trials"]:
+        trial.update(response_tokens=150, errors=broken_row["errors"])
     broken = WorkloadBaseline.model_validate(broken_payload)
     brk_cmp = compare_workloads(
         base,
         broken,
-        default_budget=WorkloadBudget(max_growth_percent=10.0),
         enforce_budgets=True,
+        plan=replace(comparison_plan, default_budget=WorkloadBudget(max_growth_percent=10.0)),
     )
     assert brk_cmp["passed"] is False
     row = brk_cmp["scenarios"][0]["results"][0]

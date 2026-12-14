@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import unicodedata
 from pathlib import Path
 
 from .models import InspectionError
@@ -19,7 +20,16 @@ def _paths_collide(target: Path, existing: Path) -> bool:
     # an output cannot replace a symlink path that was explicitly passed as an input.
     target_link_loc = target.parent.resolve() / target.name
     existing_link_loc = existing.parent.resolve() / existing.name
-    if target_link_loc == existing_link_loc or target_link_loc == resolved_existing:
+
+    # New outputs have no inode yet. Conservatively reserve equivalent names
+    # even on case-sensitive volumes, including decomposed Unicode aliases.
+    def portable(path: Path) -> str:
+        return unicodedata.normalize("NFD", str(path).casefold())
+
+    if (
+        portable(target_link_loc) == portable(existing_link_loc)
+        or target_link_loc == resolved_existing
+    ):
         return True
     if os.path.abspath(target) == os.path.abspath(existing):
         return True

@@ -50,11 +50,12 @@ from ._io import atomic_write_bytes
 from .assertions import (
     AssertionSpec,
     ExtractConfig,
+    _validate_json_value,
     check_text_structured_json_equivalence,
+    compose_assertions,
     evaluate_assertions,
     evaluate_cross_page,
     extract_records,
-    validate_manifest_entry,
 )
 from .config import Count, Label, ServerConfig, StdioServer, TokenizerConfig, read_toml_file
 from .inspection import canonical_json
@@ -63,7 +64,7 @@ from .snapshots import MAX_FILE_BYTES, Identifier
 from .tokenizers import Tiktoken, Tokenizer, resolve_encoding
 from .transports import _list_tools
 
-BENCHMARK_VERSION = 1
+BENCHMARK_VERSION = 2
 SERIALIZATION_ID = "sdk-call-result-no-meta-v1"
 MEASUREMENT_ID = "estimated_serialized_json"
 MAX_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024
@@ -162,6 +163,8 @@ class ScenarioConfig(_Strict):
 
     @model_validator(mode="after")
     def check_secondary_checks(self) -> Self:
+        _validate_json_value(self.arguments)
+        _validate_json_value(self.pages)
         check_names = [check.name for check in self.checks]
         if len(check_names) != len(set(check_names)):
             raise ValueError("Duplicate secondary check name within scenario")
@@ -196,7 +199,6 @@ class PlannedSecondaryCheck:
     name: str
     extract: ExtractConfig
     assertions: AssertionSpec
-    manifest_entry: dict[str, Any] | None
 
 
 @dataclass(frozen=True)
@@ -205,7 +207,7 @@ class PlannedSize:
     call_count: int
     calls: tuple[dict[str, Any], ...]
     canonical_arguments: str
-    manifest_entry: dict[str, Any] | None
+    assertions: AssertionSpec
     secondary_checks: tuple[PlannedSecondaryCheck, ...]
 
 
@@ -215,7 +217,6 @@ class PlannedScenario:
     tool: str
     sizes: tuple[int, ...]
     extract: ExtractConfig
-    assertions: AssertionSpec
     require_text_structured_equivalence: bool
     extract_fingerprint: str
     assert_fingerprint: str
@@ -235,6 +236,9 @@ class WorkloadExecutionPlan:
     encoding: str
     serialization: str
     measurement: str
+    default_budget: WorkloadBudget
+    repetitions: int
+    warmup_runs: int
     allowed_tools: tuple[str, ...]
     scenarios: tuple[PlannedScenario, ...]
 
@@ -365,6 +369,7 @@ def _load_manifest(
         )
         if not isinstance(parsed, dict):
             raise ValueError("Expected JSON object")
+        _validate_json_value(parsed, max_depth=72)
         computed = _sha256_canonical(parsed)
     except InspectionError:
         raise
@@ -394,7 +399,6 @@ def _resolve_manifest_entry_for_spec(
     if not isinstance(size_map, dict) or str(size) not in size_map:
         raise InspectionError("config", "Requested scenario size missing from fixture_manifest.")
     entry = size_map[str(size)]
-    validate_manifest_entry(entry, spec)
     if not isinstance(entry, dict):
         raise InspectionError("config", "Invalid manifest entry; expected a JSON object.")
     return entry
@@ -413,8 +417,7 @@ def build_workload_plan(
 ) -> WorkloadExecutionPlan:
     """Build the deterministic workload contract plan without starting any MCP server.
 
-    Budget policies are intentionally excluded from this plan so intentional budget-only
-    policy changes remain compatible with recorded measurements.
+    Budgets travel with the plan but are excluded from measurement identity.
     """
     encoding = resolve_encoding(config.tokenizer)
     planned_scenarios: list[PlannedScenario] = []
@@ -449,8 +452,9 @@ def build_workload_plan(
                     PlannedSecondaryCheck(
                         name=check.name,
                         extract=check.extract,
-                        assertions=check.assertions,
-                        manifest_entry=check_manifest_slice[str(size)],
+                        assertions=compose_assertions(
+                            check.assertions, check_manifest_slice[str(size)], size
+                        ),
                     )
                 )
 
@@ -479,7 +483,8 @@ def build_workload_plan(
 
         size_plans: list[PlannedSize] = []
         for size in scenario.sizes:
-            calls = _build_call_arguments(scenario, size)
+            # Send the same map ordering we fingerprint, including nested arguments.
+            calls = json.loads(canonical_json(_build_call_arguments(scenario, size)))
             canonical_args = canonical_json(calls[0] if len(calls) == 1 else calls)
             size_plans.append(
                 PlannedSize(
@@ -487,7 +492,9 @@ def build_workload_plan(
                     call_count=len(calls),
                     calls=tuple(calls),
                     canonical_arguments=canonical_args,
-                    manifest_entry=manifest_slice[str(size)],
+                    assertions=compose_assertions(
+                        scenario.assertions, manifest_slice[str(size)], size
+                    ),
                     secondary_checks=tuple(per_size_secondary[size]),
                 )
             )
@@ -498,7 +505,6 @@ def build_workload_plan(
                 tool=scenario.tool,
                 sizes=tuple(scenario.sizes),
                 extract=scenario.extract,
-                assertions=scenario.assertions,
                 require_text_structured_equivalence=scenario.require_text_structured_equivalence,
                 extract_fingerprint=extract_fp,
                 assert_fingerprint=assert_fp,
@@ -516,6 +522,9 @@ def build_workload_plan(
         encoding=encoding,
         serialization=SERIALIZATION_ID,
         measurement=MEASUREMENT_ID,
+        default_budget=config.budgets,
+        repetitions=config.workload.repetitions,
+        warmup_runs=config.workload.warmup_runs,
         allowed_tools=tuple(config.workload.allowed_tools),
         scenarios=tuple(planned_scenarios),
     )
@@ -559,7 +568,10 @@ def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] |
 
     manifest, fingerprint = _load_manifest(path, config.workload)
     # Build and validate the complete plan and every manifest entry before any execution.
-    build_workload_plan(config, manifest, fingerprint)
+    try:
+        build_workload_plan(config, manifest, fingerprint)
+    except (ValueError, RecursionError):
+        raise InspectionError("config", "Invalid workload contract or arguments.") from None
     return config, manifest, fingerprint
 
 
@@ -583,6 +595,7 @@ def _measure_call_result_with_digest(
 ) -> tuple[dict[str, int], list[dict[str, Any]], list[str], str]:
     if result.is_error or result.result_type != "complete":
         raise InspectionError("workload", "Tool call did not return a successful complete result.")
+    _validate_json_value(result.structured_content)
     payload = result.model_dump(mode="json", by_alias=True, exclude_unset=True)
     raw_bytes = len(canonical_json(payload).encode("utf-8"))
     if raw_bytes > max_response_bytes:
@@ -627,10 +640,9 @@ def _evaluate_absolute_budgets(
     violations: list[str] = []
     if budget.max_response_tokens is not None and response_tokens > budget.max_response_tokens:
         violations.append("max_response_tokens")
-    if (
-        budget.max_tokens_per_useful_result is not None
-        and exact_tokens_per_useful is not None
-        and exact_tokens_per_useful > Fraction(str(budget.max_tokens_per_useful_result))
+    if budget.max_tokens_per_useful_result is not None and (
+        exact_tokens_per_useful is None
+        or exact_tokens_per_useful > Fraction(str(budget.max_tokens_per_useful_result))
     ):
         violations.append("max_tokens_per_useful_result")
     return violations
@@ -689,6 +701,83 @@ async def _run_suite_async(
     if startup_scope.cancelled_caught:
         raise InspectionError("timeout", "MCP server startup exceeded timeout_seconds.")
     raise InspectionError("workload", "Workload execution terminated unexpectedly.")
+
+
+class _Trial(_Strict):
+    """Bounded observation. content_group is a local equality class, never a body hash."""
+
+    response_tokens: Count
+    response_bytes: Count
+    structured_tokens: Count
+    structured_bytes: Count
+    text_tokens: Count
+    returned_record_count: Count
+    valid_record_count: Count
+    secondary_counts: dict[Label, Count]
+    errors: list[Identifier]
+    content_group: int = Field(ge=0, lt=50)
+
+    @model_validator(mode="after")
+    def check_counts(self) -> Self:
+        if not 0 < self.response_tokens <= self.response_bytes:
+            raise ValueError("Invalid response size")
+        if (
+            self.structured_tokens > self.structured_bytes
+            or bool(self.structured_tokens) != bool(self.structured_bytes)
+            or self.structured_bytes + self.text_tokens >= self.response_bytes
+        ):
+            raise ValueError("Impossible channel metrics")
+        if max([self.returned_record_count, *self.secondary_counts.values()]) > self.response_bytes:
+            raise ValueError("More records than serialized bytes")
+        if self.valid_record_count > self.returned_record_count or (
+            not self.errors and self.valid_record_count != self.returned_record_count
+        ):
+            raise ValueError("Impossible trial counts")
+        if len(set(self.errors)) != len(self.errors):
+            raise ValueError("Duplicate trial errors")
+        return self
+
+
+def _summarize_trials(trials: list[_Trial]) -> dict[str, Any]:
+    """The producer and the reader must agree on every aggregation rule."""
+    groups: dict[int, _Trial] = {}
+    for trial in trials:
+        if (
+            trial.content_group > len(groups)
+            or groups.setdefault(trial.content_group, trial) != trial
+        ):
+            raise ValueError("Inconsistent content group")
+    errors = list(dict.fromkeys(error for trial in trials for error in trial.errors))
+    metrics = {
+        key: nearest_rank_int([getattr(t, key) for t in trials], 50.0)
+        for key in (
+            "response_tokens",
+            "response_bytes",
+            "structured_tokens",
+            "structured_bytes",
+            "text_tokens",
+            "returned_record_count",
+        )
+    }
+    valid = min(t.valid_record_count for t in trials)
+    tokens = [t.response_tokens for t in trials]
+    stable = len({(t.response_tokens, t.response_bytes, bool(t.errors)) for t in trials}) == 1
+    return {
+        **metrics,
+        "valid_record_count": valid,
+        "tokens_per_useful_result": round(metrics["response_tokens"] / valid, 2)
+        if valid and not errors
+        else None,
+        "size_stable_across_trials": stable,
+        "content_stable_across_trials": len(groups) == 1,
+        "deterministic_across_trials": stable and len(groups) == 1,
+        "response_tokens_min": min(tokens),
+        "response_tokens_median": metrics["response_tokens"],
+        "response_tokens_max": max(tokens),
+        "sample_count": len(trials),
+        "correct": not errors,
+        "errors": errors,
+    }
 
 
 async def _run_connected_suite(
@@ -758,18 +847,10 @@ async def _run_connected_suite(
                         sc_plan.extract,
                     )
 
-            trial_response_tokens: list[int] = []
-            trial_response_bytes: list[int] = []
-            trial_structured_tokens: list[int] = []
-            trial_structured_bytes: list[int] = []
-            trial_text_tokens: list[int] = []
-            trial_content_digests: list[str] = []
+            trials: list[_Trial] = []
+            groups: dict[str, int] = {}
             trial_rt_ms: list[float] = []
             trial_tok_ms: list[float] = []
-            trial_correct: list[bool] = []
-            trial_returned_counts: list[int] = []
-            trial_valid_counts: list[int] = []
-            trial_errors: list[list[str]] = []
 
             for _ in range(config.workload.repetitions):
                 rt_ns = 0
@@ -829,16 +910,14 @@ async def _run_connected_suite(
                 t2 = time.perf_counter_ns()
                 outcome = evaluate_assertions(
                     all_records,
-                    sc_plan.assertions,
+                    sz_plan.assertions,
                     size=sz_plan.size,
-                    manifest_entry=sz_plan.manifest_entry,
                     extract_errors=combined_extract_errors,
                 )
                 # Always evaluate expected_total_ids and cross_page_unique, including single-call.
                 cross_errors = evaluate_cross_page(
                     page_records,
-                    sc_plan.assertions,
-                    manifest_entry=sz_plan.manifest_entry,
+                    sz_plan.assertions,
                 )
                 secondary_errors: list[str] = []
                 for chk in sz_plan.secondary_checks:
@@ -846,13 +925,11 @@ async def _run_connected_suite(
                         sec_all_records[chk.name],
                         chk.assertions,
                         size=sz_plan.size,
-                        manifest_entry=chk.manifest_entry,
                         extract_errors=sec_extract_errors[chk.name],
                     )
                     chk_cross = evaluate_cross_page(
                         sec_page_records[chk.name],
                         chk.assertions,
-                        manifest_entry=chk.manifest_entry,
                     )
                     for err in [*chk_outcome.errors, *chk_cross]:
                         secondary_errors.append(f"check:{chk.name}:{err}")
@@ -863,42 +940,31 @@ async def _run_connected_suite(
                         [*outcome.errors, *cross_errors, *secondary_errors, *channel_errors]
                     )
                 )
-                is_correct = not merged_errors
-                trial_response_tokens.append(sum_resp_tokens)
-                trial_response_bytes.append(sum_resp_bytes)
-                trial_structured_tokens.append(sum_struct_tokens)
-                trial_structured_bytes.append(sum_struct_bytes)
-                trial_text_tokens.append(sum_text_tokens)
-                trial_content_digests.append(_sha256_canonical(call_digests))
+                digest = _sha256_canonical(call_digests)
+                trials.append(
+                    _Trial(
+                        response_tokens=sum_resp_tokens,
+                        response_bytes=sum_resp_bytes,
+                        structured_tokens=sum_struct_tokens,
+                        structured_bytes=sum_struct_bytes,
+                        text_tokens=sum_text_tokens,
+                        returned_record_count=outcome.returned_record_count,
+                        valid_record_count=outcome.valid_record_count,
+                        secondary_counts={
+                            name: len(rows) for name, rows in sec_all_records.items()
+                        },
+                        errors=merged_errors,
+                        content_group=groups.setdefault(digest, len(groups)),
+                    )
+                )
                 trial_rt_ms.append(rt_ns / 1_000_000.0)
                 trial_tok_ms.append(tok_ns / 1_000_000.0)
-                trial_correct.append(is_correct)
-                trial_returned_counts.append(outcome.returned_record_count)
-                trial_valid_counts.append(outcome.valid_record_count)
-                trial_errors.append(merged_errors)
 
-            median_tokens = nearest_rank_int(trial_response_tokens, 50.0)
-            median_bytes = nearest_rank_int(trial_response_bytes, 50.0)
-            median_struct_tokens = nearest_rank_int(trial_structured_tokens, 50.0)
-            median_struct_bytes = nearest_rank_int(trial_structured_bytes, 50.0)
-            median_text_tokens = nearest_rank_int(trial_text_tokens, 50.0)
-            returned_count = nearest_rank_int(trial_returned_counts, 50.0)
-            valid_count = min(trial_valid_counts)
-            all_trials_correct = all(trial_correct)
-            combined_errors = list(dict.fromkeys(err for errs in trial_errors for err in errs))
-            size_stable = (
-                len(set(trial_response_tokens)) == 1
-                and len(set(trial_response_bytes)) == 1
-                and len(set(trial_correct)) == 1
-            )
-            content_stable = len(set(trial_content_digests)) == 1 and len(set(trial_correct)) == 1
-            deterministic = size_stable and content_stable
-
+            summary = _summarize_trials(trials)
+            median_tokens = summary["response_tokens"]
+            all_trials_correct = summary["correct"]
             exact_per_useful = _exact_tokens_per_useful(
-                median_tokens, valid_count, correct=all_trials_correct
-            )
-            tokens_per_useful = (
-                round(median_tokens / valid_count, 2) if exact_per_useful is not None else None
+                median_tokens, summary["valid_record_count"], correct=all_trials_correct
             )
             budget_violations = _evaluate_absolute_budgets(
                 median_tokens, exact_per_useful, effective_budget
@@ -921,25 +987,10 @@ async def _run_connected_suite(
                     "call_count": sz_plan.call_count,
                     "canonical_arguments": sz_plan.canonical_arguments,
                     "argument_tokens": arg_tokens,
-                    "response_tokens": median_tokens,
-                    "response_bytes": median_bytes,
-                    "structured_tokens": median_struct_tokens,
-                    "structured_bytes": median_struct_bytes,
-                    "text_tokens": median_text_tokens,
-                    "returned_record_count": returned_count,
-                    "valid_record_count": valid_count,
-                    "tokens_per_useful_result": tokens_per_useful,
+                    **summary,
+                    "trials": [trial.model_dump() for trial in trials],
                     "step_tokens": step_tokens,
-                    "size_stable_across_trials": size_stable,
-                    "content_stable_across_trials": content_stable,
-                    "deterministic_across_trials": deterministic,
-                    "response_tokens_min": min(trial_response_tokens),
-                    "response_tokens_median": median_tokens,
-                    "response_tokens_max": max(trial_response_tokens),
-                    "sample_count": config.workload.repetitions,
                     "warmup_runs": config.workload.warmup_runs,
-                    "correct": all_trials_correct,
-                    "errors": combined_errors,
                     "budget_passed": budget_passed,
                     "budget_violations": budget_violations,
                     "failure_reasons": failure_reasons,
@@ -960,6 +1011,7 @@ async def _run_connected_suite(
                 "extract_fingerprint": sc_plan.extract_fingerprint,
                 "assert_fingerprint": sc_plan.assert_fingerprint,
                 "results": size_rows,
+                "run_budget": effective_budget.model_dump(),
             }
         )
         timing_scenarios[sc_plan.name] = timing_sizes
@@ -982,6 +1034,8 @@ async def _run_connected_suite(
         "fixture_id": config.workload.fixture_id,
         "fixture_fingerprint": plan.fixture_fingerprint,
         "allowed_tools": list(plan.allowed_tools),
+        "max_response_bytes": config.workload.max_response_bytes,
+        "request_timeout_seconds": config.workload.request_timeout_seconds,
         "catalog": catalog_summary,
         "scenarios": scenario_reports,
         "passed": all_passed,
@@ -1002,10 +1056,30 @@ def run_suite(path: Path, *, allow_calls: bool, omit_timing: bool = False) -> di
         raise InspectionError(
             "config", "Active workload execution requires explicit --allow-calls."
         )
-    config, manifest, fingerprint = load_suite_config(path)
+    return measure_suite(*load_suite_config(path), allow_calls=allow_calls, omit_timing=omit_timing)
+
+
+def measure_suite(
+    config: WorkloadSuiteConfig,
+    manifest: dict[str, Any] | None,
+    fingerprint: str,
+    *,
+    allow_calls: bool,
+    omit_timing: bool,
+) -> dict[str, Any]:
+    """Execute the same configuration snapshot used for preflight."""
+    if not allow_calls:
+        raise InspectionError(
+            "config", "Active workload execution requires explicit --allow-calls."
+        )
     tokenizer = Tiktoken(config.tokenizer)
     try:
         report = asyncio.run(_run_suite_async(config, manifest, fingerprint, tokenizer))
+        ensure_artifact_matches_plan(
+            WorkloadBaseline.model_validate(report),
+            build_workload_plan(config, manifest, fingerprint),
+            label="live",
+        )
     except Exception as exc:
         exc = unwrap_exception(exc)
         if isinstance(exc, InspectionError):
@@ -1048,8 +1122,8 @@ class _TimingStats(_Strict):
     def check_timing_stats(self) -> Self:
         if len(self.samples) != self.sample_count:
             raise ValueError("Timing samples length must match sample_count")
-        if not (self.min <= self.p50 <= self.p95 <= self.max):
-            raise ValueError("Timing percentiles out of monotonic order")
+        if self.model_dump() != summarize_timing(self.samples):
+            raise ValueError("Timing summaries disagree with samples")
         return self
 
 
@@ -1069,8 +1143,8 @@ class _SizeTiming(_Strict):
 
 
 class _TimingMetadata(_Strict):
-    clock: Identifier
-    percentile_method: Identifier
+    clock: Literal["time.perf_counter_ns"]
+    percentile_method: Literal["nearest_rank"]
     note: SafeNote
     startup_ms: FiniteNonNegNumber
     discovery_ms: FiniteNonNegNumber
@@ -1079,7 +1153,7 @@ class _TimingMetadata(_Strict):
 
 class _SizeResult(_Strict):
     size: int = Field(ge=1, le=2**53 - 1)
-    call_count: int = Field(ge=1, le=2**53 - 1)
+    call_count: int = Field(ge=1, le=50)
     canonical_arguments: str = Field(min_length=2)
     argument_tokens: Count
     response_tokens: Count
@@ -1089,16 +1163,17 @@ class _SizeResult(_Strict):
     text_tokens: Count
     returned_record_count: Count
     valid_record_count: Count
-    tokens_per_useful_result: FiniteNonNegNumber | None = None
-    step_tokens: int | None = Field(default=None, ge=-(2**53 - 1), le=2**53 - 1)
-    size_stable_across_trials: bool | None = None
-    content_stable_across_trials: bool | None = None
+    tokens_per_useful_result: FiniteNonNegNumber | None
+    step_tokens: int | None = Field(ge=-(2**53 - 1), le=2**53 - 1)
+    trials: list[_Trial] = Field(min_length=1, max_length=50)
+    size_stable_across_trials: bool
+    content_stable_across_trials: bool
     deterministic_across_trials: bool
     response_tokens_min: Count
     response_tokens_median: Count
     response_tokens_max: Count
     sample_count: int = Field(ge=1, le=2**53 - 1)
-    warmup_runs: int = Field(ge=0, le=2**53 - 1)
+    warmup_runs: int = Field(ge=0, le=10)
     correct: bool
     errors: list[Identifier]
     budget_passed: bool
@@ -1128,38 +1203,24 @@ class _SizeResult(_Strict):
             ):
                 raise ValueError("Multi-call canonical_arguments must be an array of call objects")
 
-        if not (
-            self.response_tokens_min <= self.response_tokens_median <= self.response_tokens_max
-        ):
-            raise ValueError("Invalid response_tokens min/median/max ordering")
-        if self.response_tokens != self.response_tokens_median:
-            raise ValueError("response_tokens must equal response_tokens_median")
-        if self.sample_count == 1 and self.response_tokens_min != self.response_tokens_max:
-            raise ValueError("Single-sample result cannot have differing min and max tokens")
-        if (
-            self.deterministic_across_trials
-            and self.response_tokens_min != self.response_tokens_max
-        ):
-            raise ValueError("deterministic_across_trials requires equal min and max tokens")
-        if self.size_stable_across_trials is False and self.deterministic_across_trials:
-            raise ValueError("deterministic_across_trials conflicts with size_stable_across_trials")
-        if self.content_stable_across_trials is False and self.deterministic_across_trials:
-            raise ValueError(
-                "deterministic_across_trials conflicts with content_stable_across_trials"
-            )
-        if (
-            self.size_stable_across_trials is not None
-            and self.content_stable_across_trials is not None
-            and self.deterministic_across_trials
-            != (self.size_stable_across_trials and self.content_stable_across_trials)
-        ):
-            raise ValueError("Inconsistent trial stability flags")
-
-        if self.valid_record_count > self.returned_record_count:
-            raise ValueError("valid_record_count cannot exceed returned_record_count")
-
-        if self.correct != (len(self.errors) == 0):
-            raise ValueError("Inconsistent correct flag and errors list")
+        if canonical_json(parsed_args) != self.canonical_arguments:
+            raise ValueError("Arguments are not canonical JSON")
+        if not 0 < self.argument_tokens <= len(self.canonical_arguments.encode("utf-8")):
+            raise ValueError("Impossible argument token count")
+        for trial in self.trials:
+            if (
+                not 2 * self.call_count
+                <= trial.response_bytes
+                <= self.call_count * MAX_RESPONSE_LIMIT_BYTES
+            ):
+                raise ValueError("Impossible trial byte count")
+        for key, value in _summarize_trials(self.trials).items():
+            if getattr(self, key) != value:
+                raise ValueError(f"Inconsistent trial aggregate {key}")
+        if len(set(self.budget_violations)) != len(self.budget_violations) or not set(
+            self.budget_violations
+        ) <= {"max_response_tokens", "max_tokens_per_useful_result"}:
+            raise ValueError("Unknown or duplicate absolute budget violations")
         if self.budget_passed != (len(self.budget_violations) == 0):
             raise ValueError("Inconsistent budget_passed flag and budget_violations list")
         expected_reasons: list[str] = []
@@ -1172,17 +1233,6 @@ class _SizeResult(_Strict):
         if self.passed != (self.correct and self.budget_passed):
             raise ValueError("Inconsistent passed flag")
 
-        if self.correct and self.valid_record_count > 0:
-            expected_ratio = round(self.response_tokens / self.valid_record_count, 2)
-            if (
-                self.tokens_per_useful_result is None
-                or abs(self.tokens_per_useful_result - expected_ratio) > 0.01 + 1e-9
-            ):
-                raise ValueError("Inconsistent tokens_per_useful_result")
-        elif self.tokens_per_useful_result is not None:
-            raise ValueError(
-                "tokens_per_useful_result must be null when incorrect or valid_record_count is 0"
-            )
         return self
 
 
@@ -1192,7 +1242,8 @@ class _ScenarioReport(_Strict):
     sizes: list[int] = Field(min_length=1)
     extract_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     assert_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-    results: list[_SizeResult] = Field(min_length=1)
+    run_budget: WorkloadBudget
+    results: list[_SizeResult] = Field(min_length=1, max_length=20)
 
     @field_validator("sizes")
     @classmethod
@@ -1210,6 +1261,13 @@ class _ScenarioReport(_Strict):
             raise ValueError("Scenario results must match configured sizes 1:1 in order")
         prev_tokens: int | None = None
         for row in self.results:
+            cost = _exact_tokens_per_useful(
+                row.response_tokens, row.valid_record_count, correct=row.correct
+            )
+            if row.budget_violations != _evaluate_absolute_budgets(
+                row.response_tokens, cost, self.run_budget
+            ):
+                raise ValueError("Recorded budget disagrees with measurements")
             if prev_tokens is None:
                 if row.step_tokens is not None:
                     raise ValueError("First result row must have null step_tokens")
@@ -1221,7 +1279,7 @@ class _ScenarioReport(_Strict):
 
 
 class WorkloadBaseline(_Strict):
-    benchmark_version: int = Field(ge=1, le=1)
+    benchmark_version: int = Field(ge=BENCHMARK_VERSION, le=BENCHMARK_VERSION)
     synthetic: bool
     server_id: Label
     server_name: Identifier | None = None
@@ -1238,8 +1296,10 @@ class WorkloadBaseline(_Strict):
     fixture_id: Label
     fixture_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     allowed_tools: list[Identifier] = Field(min_length=1)
+    max_response_bytes: int = Field(ge=1, le=MAX_RESPONSE_LIMIT_BYTES)
+    request_timeout_seconds: float = Field(gt=0, le=300)
     catalog: _CatalogSummary
-    scenarios: list[_ScenarioReport] = Field(min_length=1)
+    scenarios: list[_ScenarioReport] = Field(min_length=1, max_length=50)
     passed: bool
     timing: _TimingMetadata | None = None
 
@@ -1250,8 +1310,28 @@ class WorkloadBaseline(_Strict):
         names = [sc.name for sc in self.scenarios]
         if len(names) != len(set(names)):
             raise ValueError("Duplicate scenario names in workload artifact")
+        methods = {(r.sample_count, r.warmup_runs) for sc in self.scenarios for r in sc.results}
+        if len(methods) != 1:
+            raise ValueError("Inconsistent repetitions or warmups")
         allowed_set = set(self.allowed_tools)
+        defs = self.catalog.allowed_tool_definitions
+        count = self.catalog.tool_count
+        minimum = sum(item.bytes for item in defs.values()) + count + 1
+        if (
+            set(defs) != allowed_set
+            or count < len(defs)
+            or any(not 0 < item.tokens <= item.bytes for item in defs.values())
+            or not 0 < self.catalog.total_schema_tokens <= self.catalog.total_schema_bytes
+            or self.catalog.total_schema_bytes < minimum + 2 * (count - len(defs))
+            or (count == len(defs) and self.catalog.total_schema_bytes != minimum)
+        ):
+            raise ValueError("Incomplete or inconsistent catalog")
         for sc in self.scenarios:
+            for row in sc.results:
+                if any(
+                    t.response_bytes > row.call_count * self.max_response_bytes for t in row.trials
+                ):
+                    raise ValueError("Trial exceeds recorded response limit")
             if sc.tool not in allowed_set:
                 raise ValueError("Scenario tool is not in allowed_tools")
         all_rows_passed = all(row.passed for sc in self.scenarios for row in sc.results)
@@ -1274,12 +1354,6 @@ class WorkloadBaseline(_Strict):
         raw = self.model_dump()
         if omit_timing or self.timing is None:
             raw.pop("timing", None)
-        for sc in raw["scenarios"]:
-            for row in sc["results"]:
-                if row.get("size_stable_across_trials") is None:
-                    row.pop("size_stable_across_trials", None)
-                if row.get("content_stable_across_trials") is None:
-                    row.pop("content_stable_across_trials", None)
         return raw
 
 
@@ -1300,7 +1374,7 @@ def read_workload_baseline(path: Path) -> WorkloadBaseline:
                 ("serialization", SERIALIZATION_ID),
                 ("measurement", MEASUREMENT_ID),
             ):
-                if key in data and type(data[key]) is type(expected) and data[key] != expected:
+                if type(data.get(key)) is not type(expected) or data[key] != expected:
                     raise InspectionError(
                         "incompatible",
                         f"Unsupported {key}. Expected {expected}. Regenerate the baseline.",
@@ -1333,6 +1407,45 @@ def write_workload_baseline(
     )
 
 
+def _verify_trial_evidence(trial: _Trial, scenario: PlannedScenario, size: PlannedSize) -> None:
+    """Check observable implications without replaying predicates on absent records."""
+    if set(trial.secondary_counts) != {check.name for check in size.secondary_checks}:
+        raise InspectionError("baseline", "Missing or extra secondary checks.")
+    observations = [
+        ("", scenario.extract, size.assertions, trial.returned_record_count),
+        *(
+            (
+                f"check:{check.name}:",
+                check.extract,
+                check.assertions,
+                trial.secondary_counts[check.name],
+            )
+            for check in size.secondary_checks
+        ),
+    ]
+    observed: dict[str, int] = {}
+    for prefix, extract, spec, count in observations:
+        if observed.setdefault(canonical_json(extract.model_dump()), count) != count:
+            raise InspectionError("baseline", "Identical extractors returned inconsistent counts.")
+        mismatch = spec.expected_count is not None and count != spec.expected_count
+        if mismatch != (prefix + "count" in trial.errors):
+            raise InspectionError("baseline", "Trial contradicts required record count.")
+        if trial.errors:
+            continue
+        if (
+            count > 1
+            and (spec.unique_ids or spec.cross_page_unique)
+            and spec.id_field in (spec.expected_values or {})
+        ):
+            raise InspectionError("baseline", "Duplicate fixed identifier in a successful trial.")
+        parity = scenario.require_text_structured_equivalence
+        if (
+            (parity or extract.adapter == "structured_json")
+            and trial.structured_bytes < 2 * size.call_count
+        ) or ((parity or extract.adapter == "text_json") and trial.text_tokens < size.call_count):
+            raise InspectionError("baseline", "Required channel metrics missing.")
+
+
 def ensure_artifact_matches_plan(
     artifact: WorkloadBaseline,
     plan: WorkloadExecutionPlan,
@@ -1357,6 +1470,14 @@ def ensure_artifact_matches_plan(
                 "Regenerate measurements instead of reusing stale artifacts.",
             )
 
+    first = artifact.scenarios[0].results[0]
+    if artifact.tokenizer != Tiktoken.name:
+        raise InspectionError("incompatible", "Workload tokenizer version differs.")
+    if set(artifact.allowed_tools) != set(plan.allowed_tools) or (
+        first.sample_count,
+        first.warmup_runs,
+    ) != (plan.repetitions, plan.warmup_runs):
+        raise InspectionError("incompatible", "Workload allowlist, repetitions or warmups changed.")
     if len(artifact.scenarios) != len(plan.scenarios):
         raise InspectionError(
             "incompatible",
@@ -1402,6 +1523,8 @@ def ensure_artifact_matches_plan(
                 "configured sizes. Regenerate measurements.",
             )
         for art_row, plan_sz in zip(art_sc.results, plan_sc.size_plans, strict=True):
+            for trial in art_row.trials:
+                _verify_trial_evidence(trial, plan_sc, plan_sz)
             if art_row.size != plan_sz.size:
                 raise InspectionError(
                     "incompatible",
@@ -1440,6 +1563,8 @@ def ensure_workloads_compatible(baseline: WorkloadBaseline, current: WorkloadBas
                 "incompatible",
                 f"Workload baselines differ in {key}. Regenerate with matching settings.",
             )
+    if set(baseline.allowed_tools) != set(current.allowed_tools):
+        raise InspectionError("incompatible", "Workload allowlists differ.")
     if baseline.server_name and current.server_name and baseline.server_name != current.server_name:
         raise InspectionError("incompatible", "Workload baselines identify different server names.")
     if len(baseline.scenarios) != len(current.scenarios):
@@ -1463,7 +1588,10 @@ def ensure_workloads_compatible(baseline: WorkloadBaseline, current: WorkloadBas
             )
         for base_row, cur_row in zip(base_sc.results, cur_sc.results, strict=True):
             if (
-                base_row.size != cur_row.size
+                base_row.sample_count != cur_row.sample_count
+                or base_row.warmup_runs != cur_row.warmup_runs
+                or base_row.argument_tokens != cur_row.argument_tokens
+                or base_row.size != cur_row.size
                 or base_row.call_count != cur_row.call_count
                 or base_row.canonical_arguments != cur_row.canonical_arguments
             ):
@@ -1473,18 +1601,35 @@ def ensure_workloads_compatible(baseline: WorkloadBaseline, current: WorkloadBas
                 )
 
 
+def _method(artifact: WorkloadBaseline) -> dict[str, Any]:
+    row = artifact.scenarios[0].results[0]
+    return {
+        "repetitions": row.sample_count,
+        "warmup_runs": row.warmup_runs,
+        "max_response_bytes": artifact.max_response_bytes,
+        "request_timeout_seconds": artifact.request_timeout_seconds,
+        "sdk_version": artifact.sdk_version,
+        "protocol_version": artifact.protocol_version,
+        "mcpbudget_version": artifact.mcpbudget_version,
+    }
+
+
 def compare_workloads(
     baseline: WorkloadBaseline,
     current: WorkloadBaseline,
     *,
-    default_budget: WorkloadBudget | None = None,
-    scenario_budgets: dict[str, WorkloadBudget] | None = None,
     enforce_budgets: bool = False,
+    plan: WorkloadExecutionPlan | None = None,
 ) -> dict[str, Any]:
     """Compare two compatible workload runs across revisions, ignoring volatile timing."""
+    if enforce_budgets:
+        if plan is None:
+            raise InspectionError("config", "Workload check requires the active contract plan.")
+        ensure_artifact_matches_plan(baseline, plan, label="baseline")
+        ensure_artifact_matches_plan(current, plan, label="current")
     ensure_workloads_compatible(baseline, current)
-    base_budget = default_budget or WorkloadBudget()
-    per_scenario = scenario_budgets or {}
+    base_budget = plan.default_budget if plan else WorkloadBudget()
+    per_scenario = {sc.name: sc.budgets for sc in plan.scenarios} if plan else {}
 
     catalog_delta = current.catalog.total_schema_tokens - baseline.catalog.total_schema_tokens
     catalog_percent = (
@@ -1528,6 +1673,8 @@ def compare_workloads(
             )
             budget_passed = not budget_violations
             failure_reasons: list[str] = []
+            if not base_row.correct:
+                failure_reasons.append("baseline_correctness")
             if not cur_row.correct:
                 failure_reasons.append("correctness")
             if enforce_budgets and not budget_passed:
@@ -1549,14 +1696,15 @@ def compare_workloads(
                     "current_tokens_per_useful_result": cur_row.tokens_per_useful_result,
                     "delta_tokens_per_useful_result": delta_per_useful,
                     "baseline_correct": base_row.correct,
+                    "baseline_errors": list(base_row.errors),
                     "current_correct": cur_row.correct,
                     "valid_record_count": cur_row.valid_record_count,
                     "returned_record_count": cur_row.returned_record_count,
                     "errors": list(cur_row.errors),
-                    "budget_passed": budget_passed,
+                    "budget_passed": budget_passed if enforce_budgets else None,
                     "budget_violations": budget_violations,
                     "failure_reasons": failure_reasons,
-                    "passed": row_passed,
+                    "passed": row_passed if enforce_budgets else None,
                 }
             )
         compared_scenarios.append(
@@ -1573,6 +1721,8 @@ def compare_workloads(
         "fixture_id": baseline.fixture_id,
         "fixture_fingerprint": baseline.fixture_fingerprint,
         "encoding": baseline.encoding,
+        "baseline_method": _method(baseline),
+        "current_method": _method(current),
         "baseline_revision": baseline.revision or baseline.server_version,
         "current_revision": current.revision or current.server_version,
         "baseline_server_version": baseline.server_version,
@@ -1587,7 +1737,7 @@ def compare_workloads(
             "identical": baseline.catalog.catalog_sha256 == current.catalog.catalog_sha256,
         },
         "scenarios": compared_scenarios,
-        "passed": all_passed if enforce_budgets else True,
+        "passed": all_passed if enforce_budgets else None,
     }
 
 
@@ -1599,6 +1749,7 @@ def render_suite_run(report: dict[str, Any]) -> str:
         f"Catalog: {report['catalog']['tool_count']} tools, "
         f"{report['catalog']['total_schema_tokens']} estimated tokens "
         f"({report['catalog']['total_schema_bytes']} bytes)",
+        "Run evaluates correctness and absolute caps only. Use check for growth limits.",
         "Scenario                 Tool                      Size  Rows   Bytes"
         "  Tokens  Per row  Check",
     ]
@@ -1630,6 +1781,8 @@ def render_suite_comparison(report: dict[str, Any], *, checking: bool) -> str:
         f"Revisions: {report['baseline_revision'] or '-'} -> {report['current_revision'] or '-'} | "
         f"Catalog: {report['catalog']['baseline_tokens']} -> {report['catalog']['current_tokens']} "
         f"({report['catalog']['delta_tokens']:+d})",
+        f"Baseline method {report['baseline_method']}",
+        f"Current method {report['current_method']}",
         "Scenario                 Size  BaseTok  CurTok    Delta    Change  PerRow  Status",
     ]
     for scenario in report["scenarios"]:
@@ -1638,10 +1791,18 @@ def render_suite_comparison(report: dict[str, Any], *, checking: bool) -> str:
                 f"{row['delta_percent']:>+7.2f}%" if row["delta_percent"] is not None else "    n/a"
             )
             per_row = row["current_tokens_per_useful_result"]
-            if row["passed"]:
+            if not checking:
+                status = (
+                    "unassessed"
+                    if row["baseline_correct"] and row["current_correct"]
+                    else "incorrect"
+                )
+            elif row["passed"]:
                 status = "pass"
             else:
                 parts = []
+                if row["baseline_errors"]:
+                    parts.append("baseline:" + ",".join(row["baseline_errors"]))
                 if row["errors"]:
                     parts.append("correctness:" + ",".join(row["errors"]))
                 if row["budget_violations"]:

@@ -237,11 +237,14 @@ def test_workload_run_diff_and_check_end_to_end(tmp_path: Path) -> None:
 
     # Cheaper but incomplete revision -> exit 1 with correctness failure, budget True.
     miss_cfg = _write_config(tmp_path, "missing", server_version="2.2.0", revision="rev-miss")
+    wrong = tmp_path / "wrong.json"
     miss_cmp = _run_cli(
         "workload",
         "check",
         "-c",
         miss_cfg,
+        "-o",
+        wrong,
         "--baseline",
         baseline_json,
         "--allow-calls",
@@ -253,6 +256,33 @@ def test_workload_run_diff_and_check_end_to_end(tmp_path: Path) -> None:
     assert miss_row["budget_passed"] is True
     assert miss_row["current_correct"] is False
     assert miss_row["failure_reasons"] == ["correctness"]
+
+    replay = _run_cli(
+        "workload",
+        "check",
+        "-c",
+        miss_cfg,
+        "--baseline",
+        baseline_json,
+        "--current",
+        wrong,
+        expected_exit=1,
+    )
+    assert replay == miss_cmp
+    reversed_pair = _run_cli(
+        "workload",
+        "check",
+        "-c",
+        miss_cfg,
+        "--baseline",
+        wrong,
+        "--current",
+        baseline_json,
+        expected_exit=1,
+    )
+    assert "baseline_correctness" in reversed_pair["scenarios"][0]["results"][1]["failure_reasons"]
+    assert replay["current_method"]["repetitions"] == 3
+    assert replay["baseline_method"]["warmup_runs"] == 1
 
     # Duplicate across single listing AND across pages -> exit 1 with duplicate errors.
     dup_cfg = _write_config(tmp_path, "duplicate", server_version="2.3.0", revision="rev-dup")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,8 @@ def _valid_baseline(**overrides: Any) -> dict[str, Any]:
         "fixture_id": "fix-v1",
         "fixture_fingerprint": fp,
         "allowed_tools": ["search"],
+        "max_response_bytes": 524288,
+        "request_timeout_seconds": 15.0,
         "catalog": {
             "tool_count": 1,
             "total_schema_tokens": 100,
@@ -86,8 +89,13 @@ def _valid_baseline(**overrides: Any) -> dict[str, Any]:
                 "name": "basic",
                 "tool": "search",
                 "sizes": [10],
-                "extract_fingerprint": fp,
-                "assert_fingerprint": fp,
+                "run_budget": {},
+                "extract_fingerprint": (
+                    "05ba9d581ba8eab353878e7174b877292dc554490be4f54fd27e4fec9295b5b0"
+                ),
+                "assert_fingerprint": (
+                    "371810dc4b5e3f8475a27b48a624fa434d3780d65fd66d527a3c4b88beda69b5"
+                ),
                 "results": [
                     {
                         "size": 10,
@@ -103,6 +111,23 @@ def _valid_baseline(**overrides: Any) -> dict[str, Any]:
                         "valid_record_count": 10,
                         "tokens_per_useful_result": 20.0,
                         "step_tokens": None,
+                        "size_stable_across_trials": True,
+                        "content_stable_across_trials": True,
+                        "trials": [
+                            dict(
+                                response_tokens=200,
+                                response_bytes=800,
+                                structured_tokens=100,
+                                structured_bytes=400,
+                                text_tokens=100,
+                                returned_record_count=10,
+                                valid_record_count=10,
+                                errors=[],
+                                secondary_counts={},
+                                content_group=0,
+                            )
+                            for _ in range(3)
+                        ],
                         "deterministic_across_trials": True,
                         "response_tokens_min": 200,
                         "response_tokens_median": 200,
@@ -387,11 +412,21 @@ def test_c11_csv_neutralizes_leading_whitespace_formulas_and_rejects_bad_timing(
 # --- C13: Unrounded budget evaluation & ordered exact_records valid_record_count ---
 
 
-def test_c13_budget_evaluates_unrounded_tokens_per_useful_result() -> None:
+def test_c13_budget_evaluates_unrounded_tokens_per_useful_result(
+    comparison_plan: s.WorkloadExecutionPlan,
+) -> None:
     # 1001 / 1000 = 1.001 > 1.0, even though round(1.001, 2) == 1.00!
     base = _valid_baseline()
     cur = _valid_baseline(server_version="2.0.0")
     cur_row = cur["scenarios"][0]["results"][0]
+    cur_row["response_bytes"] = 8000
+    for trial in cur_row["trials"]:
+        trial.update(
+            response_tokens=1001,
+            response_bytes=8000,
+            returned_record_count=1000,
+            valid_record_count=1000,
+        )
     cur_row["response_tokens"] = 1001
     cur_row["response_tokens_min"] = 1001
     cur_row["response_tokens_median"] = 1001
@@ -403,8 +438,10 @@ def test_c13_budget_evaluates_unrounded_tokens_per_useful_result() -> None:
     cmp = s.compare_workloads(
         s.WorkloadBaseline.model_validate(base),
         s.WorkloadBaseline.model_validate(cur),
-        default_budget=s.WorkloadBudget(max_tokens_per_useful_result=1.0),
         enforce_budgets=True,
+        plan=replace(
+            comparison_plan, default_budget=s.WorkloadBudget(max_tokens_per_useful_result=1.0)
+        ),
     )
     assert cmp["passed"] is False
     row = cmp["scenarios"][0]["results"][0]

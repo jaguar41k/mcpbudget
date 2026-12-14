@@ -62,7 +62,10 @@ def _validate_json_value(value: Any, *, max_depth: int = MAX_JSON_VALUE_DEPTH) -
         current, depth = stack.pop()
         if depth > max_depth:
             raise ValueError("Expected value nesting exceeds maximum depth")
-        if current is None or isinstance(current, (bool, int, str)):
+        if isinstance(current, str):
+            current.encode("utf-8")
+            continue
+        if current is None or isinstance(current, (bool, int)):
             continue
         if isinstance(current, float):
             if not math.isfinite(current):
@@ -76,6 +79,7 @@ def _validate_json_value(value: Any, *, max_depth: int = MAX_JSON_VALUE_DEPTH) -
             for key, item in current.items():
                 if not isinstance(key, str):
                     raise ValueError("Expected JSON object keys must be strings")
+                key.encode("utf-8")
                 stack.append((item, depth + 1))
             continue
         raise ValueError("Unsupported non-JSON value type")
@@ -170,6 +174,11 @@ class ExtractConfig(_Strict):
 
     @model_validator(mode="after")
     def validate_adapter_options(self) -> Self:
+        prefixes = sorted([*self.prefix_tags, *self.ignore_prefixes])
+        if any(not key.strip() for key in prefixes) or any(
+            second.startswith(first) for first, second in zip(prefixes, prefixes[1:], strict=False)
+        ):
+            raise ValueError("Line prefixes must be nonempty and disjoint")
         if self.adapter == "text_lines":
             if self.path or self.flatten_children is not None:
                 raise ValueError("path and flatten_children apply only to JSON adapters")
@@ -226,6 +235,8 @@ def validate_manifest_entry(raw_entry: Any, spec: AssertionSpec) -> ManifestEntr
     if not isinstance(raw_entry, dict):
         raise InspectionError("config", "Invalid manifest entry; expected a JSON object.")
     try:
+        if not raw_entry or any(value is None for value in raw_entry.values()):
+            raise ValueError("Selected manifest constraints cannot be empty or null")
         entry = ManifestEntry.model_validate(raw_entry)
         if not spec.ordered and entry.exact_records is not None:
             _index_unordered_exact_records(entry.exact_records, spec.id_field)
@@ -235,6 +246,71 @@ def validate_manifest_entry(raw_entry: Any, spec: AssertionSpec) -> ManifestEntr
             "Invalid fixture_manifest entry. Check expected types, keys, and unique identifiers.",
         ) from None
     return entry
+
+
+def compose_assertions(
+    spec: AssertionSpec, entry: dict[str, Any] | None, size: int | None
+) -> AssertionSpec:
+    """Compile the conjunction once per size. Never choose a winner on conflict."""
+
+    def conflict() -> None:
+        raise InspectionError("config", "Contradictory workload assertion requirements.")
+
+    if entry is not None:
+        fields = validate_manifest_entry(entry, spec).model_dump(exclude_unset=True)
+        for key, value in fields.items():
+            inline = getattr(spec, key)
+            if inline is not None and not _values_equal(inline, value):
+                conflict()
+        spec = spec.model_copy(update=fields)
+
+    ids, total, records = spec.expected_ids, spec.expected_total_ids, spec.exact_records
+    counts = {len(items) for items in (ids, total, records) if items is not None}
+    if spec.expected_count is not None:
+        counts.add(spec.expected_count)
+    if spec.count_equals_size and size is not None:
+        counts.add(size)
+    if len(counts) > 1:
+        conflict()
+    count = next(iter(counts), None)
+    unique = spec.unique_ids or spec.cross_page_unique or (records is not None and not spec.ordered)
+    expected = ids if ids is not None else total
+    if ids is not None and total is not None and Counter(ids) != Counter(total):
+        conflict()
+    if unique and expected is not None and len(set(expected)) != len(expected):
+        conflict()
+
+    common = spec.expected_values or {}
+    if count != 0:
+        if any(key in common and common[key] is None for key in spec.required_fields):
+            conflict()
+        if spec.id_field in common and (unique or expected is not None):
+            fixed_id = _extract_id(common, spec.id_field)
+            if fixed_id is None or (unique and count is not None and count > 1):
+                conflict()
+            if expected is not None and any(item != fixed_id for item in expected):
+                conflict()
+
+    known: list[str] = []
+    for index, record in enumerate(records or []):
+        if any(not _values_equal(record[k], common[k]) for k in record.keys() & common.keys()):
+            conflict()
+        if any(key in record and record[key] is None for key in spec.required_fields):
+            conflict()
+        if spec.id_field in record and (unique or expected is not None):
+            value = _extract_id(record, spec.id_field)
+            if value is None:
+                raise InspectionError("config", "Invalid required identifier in exact_records.")
+            known.append(value)
+            if ids is not None and spec.ordered and value != ids[index]:
+                conflict()
+    if unique and len(set(known)) != len(known):
+        conflict()
+    if expected is not None and Counter(known) - Counter(expected):
+        conflict()
+    return spec.model_copy(
+        update={"expected_count": count, "count_equals_size": False, "manifest_key": None}
+    )
 
 
 @dataclass(frozen=True)
@@ -342,6 +418,7 @@ def extract_records(
                 object_pairs_hook=_unique_json_pairs,
                 parse_constant=_reject_json_constant,
             )
+            _validate_json_value(parsed)
         except (ValueError, RecursionError):
             return [], ["extract:invalid_json"]
         return _extract_json_records(parsed, config, missing_error="extract:missing_path")
@@ -405,6 +482,7 @@ def check_text_structured_json_equivalence(result: CallToolResult) -> list[str]:
             object_pairs_hook=_unique_json_pairs,
             parse_constant=_reject_json_constant,
         )
+        _validate_json_value(parsed)
     except (ValueError, RecursionError):
         return ["channel:text_invalid_json"]
     if not _values_equal(parsed, result.structured_content):
@@ -473,30 +551,16 @@ def evaluate_assertions(
     extract_errors: list[str] | None = None,
 ) -> AssertionOutcome:
     """Evaluate all configured declarative assertions against extracted records."""
-    validated_manifest = (
-        validate_manifest_entry(manifest_entry, spec) if manifest_entry is not None else None
-    )
+    if spec.count_equals_size and size is None:
+        raise InspectionError("config", "Missing size for count_equals_size.")
+    if manifest_entry is not None or spec.count_equals_size:
+        spec = compose_assertions(spec, manifest_entry, size)
     errors: list[str] = list(extract_errors or [])
-
-    expected_count = spec.expected_count
-    if expected_count is None and validated_manifest is not None:
-        expected_count = validated_manifest.expected_count
-    if expected_count is None and spec.count_equals_size and size is not None:
-        expected_count = size
-
-    expected_ids: list[str] | None = (
-        list(spec.expected_ids) if spec.expected_ids is not None else None
+    expected_count, expected_ids, exact_records = (
+        spec.expected_count,
+        spec.expected_ids,
+        spec.exact_records,
     )
-    if (
-        expected_ids is None
-        and validated_manifest is not None
-        and validated_manifest.expected_ids is not None
-    ):
-        expected_ids = list(validated_manifest.expected_ids)
-
-    exact_records: list[dict[str, Any]] | None = spec.exact_records
-    if exact_records is None and validated_manifest is not None:
-        exact_records = validated_manifest.exact_records
 
     if expected_count is not None and len(records) != expected_count:
         errors.append("count")
@@ -599,18 +663,9 @@ def evaluate_cross_page(
     manifest_entry: dict[str, Any] | None = None,
 ) -> list[str]:
     """Validate cross-page uniqueness and union completeness across calls."""
-    validated_manifest = (
-        validate_manifest_entry(manifest_entry, spec) if manifest_entry is not None else None
-    )
-    expected_total: list[str] | None = (
-        list(spec.expected_total_ids) if spec.expected_total_ids is not None else None
-    )
-    if (
-        expected_total is None
-        and validated_manifest is not None
-        and validated_manifest.expected_total_ids is not None
-    ):
-        expected_total = list(validated_manifest.expected_total_ids)
+    if manifest_entry is not None:
+        spec = compose_assertions(spec, manifest_entry, None)
+    expected_total = spec.expected_total_ids
 
     if not spec.cross_page_unique and expected_total is None:
         return []

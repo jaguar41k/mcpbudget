@@ -330,7 +330,7 @@ def workload_run(
             _check_distinct_paths(
                 csv_output, [config] + ([output] if output is not None else []), "CSV"
             )
-        settings, _, _ = suite.load_suite_config(config)
+        settings, manifest, fingerprint = suite.load_suite_config(config)
         protected = suite.suite_input_paths(config, settings)
         if output is not None:
             _check_distinct_paths(output, protected, "JSON")
@@ -338,7 +338,9 @@ def workload_run(
             _check_distinct_paths(
                 csv_output, protected + ([output] if output is not None else []), "CSV"
             )
-        report = suite.run_suite(config, allow_calls=allow_calls, omit_timing=omit_timing)
+        report = suite.measure_suite(
+            settings, manifest, fingerprint, allow_calls=allow_calls, omit_timing=omit_timing
+        )
         if output is not None:
             suite.write_workload_baseline(output, report, omit_timing=omit_timing)
         if csv_output is not None:
@@ -436,21 +438,19 @@ def workload_check(
         measured_payload: dict[str, object] | None = None
         if current is not None:
             after = suite.read_workload_baseline(current)
-            suite.ensure_artifact_matches_plan(after, plan, label="current")
             measured_payload = after.to_payload(omit_timing=omit_timing)
         else:
-            measured = suite.run_suite(config, allow_calls=True, omit_timing=omit_timing)
+            measured = suite.measure_suite(
+                settings, manifest, fingerprint, allow_calls=allow_calls, omit_timing=omit_timing
+            )
             after = suite.WorkloadBaseline.model_validate(measured)
-            suite.ensure_artifact_matches_plan(after, plan, label="current")
             measured_payload = measured
 
-        per_scenario = {sc.name: sc.budgets for sc in settings.scenarios if sc.budgets is not None}
         comparison = suite.compare_workloads(
             before,
             after,
-            default_budget=settings.budgets,
-            scenario_budgets=per_scenario,
             enforce_budgets=True,
+            plan=plan,
         )
         if output is not None and measured_payload is not None:
             suite.write_workload_baseline(output, measured_payload, omit_timing=omit_timing)

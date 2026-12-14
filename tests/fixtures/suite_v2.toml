@@ -1,0 +1,18 @@
+version = 1
+server_id = "demo-suite"
+[server]
+transport = "stdio"
+command = "unused"
+[workload]
+fixture_id = "fix-v1"
+fixture_fingerprint = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+allowed_tools = ["search"]
+[[scenarios]]
+name = "basic"
+tool = "search"
+sizes = [10]
+arguments = { query = "record", limit = 10 }
+[scenarios.extract]
+adapter = "text_json"
+[scenarios.assert]
+unique_ids = true
