@@ -73,3 +73,14 @@ def test_missing_config_redacts_filename(tmp_path: Path) -> None:
     with pytest.raises(InspectionError) as problem:
         load_config(tmp_path / "secret")
     assert "secret" not in str(problem.value)
+
+
+def test_oversized_config_and_oversized_url_are_rejected(tmp_path: Path) -> None:
+    huge = tmp_path / "huge.toml"
+    huge.write_bytes(b"#" * (1024 * 1024 + 16))
+    with pytest.raises(InspectionError, match="1 MiB") as problem:
+        load_config(huge)
+    assert problem.value.code == "config"
+
+    with pytest.raises(ValueError):
+        HttpServer(transport="streamable_http", url="https://example.org/" + "a" * 2100)

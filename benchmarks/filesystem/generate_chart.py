@@ -6,9 +6,9 @@ No hardcoded benchmark numbers and no external plotting dependencies.
 from __future__ import annotations
 
 import json
+from html import escape
 from pathlib import Path
 from typing import Any
-from xml.sax.saxutils import escape
 
 BENCH_DIR = Path(__file__).resolve().parent
 FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"

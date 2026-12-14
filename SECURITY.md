@@ -15,15 +15,16 @@ Discovery over stdio still executes the specified program, and Streamable HTTP s
   * `--network=none` (network disabled at runtime)
   * `--read-only` root filesystem and read-only synthetic fixture mounts (`readonly`)
   * Non-root user (`--user=65534:65534`), `--cap-drop=ALL`, `--security-opt=no-new-privileges`
-  * Hard resource bounds (`--memory=256m --memory-swap=256m --cpus=1 --pids-limit=64`)
+  * Hard server resource bounds (`--memory=256m --memory-swap=256m --cpus=1 --pids-limit=64`) to bound server-side memory, CPU, and process creation
   * Zero mounts of home directories, personal files, SSH keys, API credentials, production data, or the Docker socket.
+* **Constrain the MCPBudget client process too for untrusted servers.** Limiting only an external server container does **not** prevent that server from streaming an arbitrarily large single JSON line into the host MCPBudget process. When evaluating unfamiliar or untrusted servers, run **MCPBudget itself** inside a memory- and runtime-bounded container or under OS/cgroup limits (e.g., cgroup memory cap, `ulimit`, or bounded ephemeral CI runner).
 * **Restrict HTTP endpoints.** Only `https://` or loopback `http://` (`localhost`, `127.0.0.1`, `::1`) without URL userinfo, query strings, or fragments is accepted. Ambient proxy env vars are disabled (`trust_env=False`), redirects remain same-origin without HTTPS downgrade, and `terminate_on_close=False` avoids sending HTTP `DELETE` during inspection.
 
 ## Post-decode SDK buffering limitation (`mcp 2.3.0`)
 
 * Discovery enforces `max_pages`, cumulative normalized catalog size (`4 MiB`), and `timeout_seconds`. Workloads enforce `request_timeout_seconds` and `max_response_bytes` (up to `16 MiB`).
 * **Critical limitation:** `mcp.client.stdio.stdio_client` accumulates stdout lines into an unbounded string buffer before JSON/Pydantic parsing, and `mcp.client.streamable_http` calls `await response.aread()` on `application/json` responses without a byte cap before parsing (`text/event-stream` enforces `DEFAULT_MAX_SSE_EVENT_SIZE = 1 MiB` pre-decode).
-* **MCPBudget's post-decode size checks do NOT protect against pre-decode memory exhaustion from a malicious or runaway server.** Replacing the official MCP SDK transport solely to add pre-decode framing is intentionally avoided in favor of OS/container cgroup memory, CPU, PID, and timeout limits (`--memory`, `--memory-swap`, `--pids-limit`, `--cpus`).
+* **MCPBudget's post-decode size checks do NOT protect against pre-decode memory exhaustion in the MCPBudget client process.** Limiting memory only on the external server container is insufficient on its own, because a low-memory server can still stream gigabytes over stdout or HTTP without a newline. Replacing the official MCP SDK transport solely to add pre-decode framing is intentionally avoided in favor of enforcing OS/cgroup memory, CPU, and timeout limits on **both** the MCPBudget client process and the external server container.
 * Subprocess cleanup in `mcp.client.stdio` runs inside a cancel-shielded scope (`SIGTERM` -> `SIGKILL` to the process tree on POSIX; Job Object termination on Windows) and can briefly outlast configured timeouts.
 * Tokenizer vocabulary downloads run outside MCP deadlines; prepopulate `TIKTOKEN_CACHE_DIR` for isolated CI runs.
 

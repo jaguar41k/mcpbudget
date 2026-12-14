@@ -14,6 +14,9 @@ Updated 2026-12-14. Version `0.1.0` prepared locally (untagged). No GitHub push,
 
 * **Packaging (`0.1.0`):** Updated `pyproject.toml` to `0.1.0` with PEP 621 keywords/classifiers, PEP 639 `license = "MIT"` + `license-files = ["LICENSE"]` (zero build warnings), expanded sdist `source-include` (examples, tests, docs, filesystem benchmark harness/chart, `uv.lock`), refreshed `uv.lock` for the `mcpbudget` version bump only (zero third-party dependency changes), and added `mcpbudget --version` (`-V`).
 * **Clean-environment install verification:** Built `dist/mcpbudget-0.1.0-py3-none-any.whl` and `dist/mcpbudget-0.1.0.tar.gz`, verified wheel `METADATA` and sdist contents, verified missing-dependency failure behavior (`--no-deps`), and smoke-tested fresh venv installs from both wheel and sdist (`--version`, `--help`, `workload --help`, `inspect`, `check`, `benchmark`, `workload diff`).
+* **Independent security audit (`docs/security-audit.md`):**
+  * Ran `pip-audit` (OSV & PyPI: `0` vulnerabilities across 55 locked packages), `bandit 1.9.4` (post-fix: `0` High / `0` Medium / `0` Low), `gitleaks 8.30.1` (`0` leaks), and an in-process Python network-interception check (explicitly noting its non-exhaustive scope vs. OS-level `--network=none` isolation).
+  * Fixed 3 confirmed Medium vulnerabilities and 4 Low/hardening items (`fixture_manifest` path traversal & symlink confinement, `WorkloadBaseline` `Identifier` enforcement blocking ANSI/OSC/CI log injection, `1 MiB` bounded TOML loading in `config.py`/`workload.py`/`suite.py`, CSV formula-injection neutralization, digest-pinned `node:22-alpine` in benchmark harness, URL/size bounds + `-o`/`--csv` collision guard, and `html.escape` in `generate_chart.py`), adding 9 targeted security regression tests (`148 -> 157` tests). Clarified that mitigating `mcp 2.3.0` pre-decode buffering requires OS/cgroup memory limits on the MCPBudget client process itself, not only on the external server container.
 * **Security & privacy audit:**
   * Ran `gitleaks 8.30.1` across Git history, working tree, and staged changes (`0` leaks found).
   * Removed local personal filesystem paths from tracked files (`docs/handoff-audit.md`, `PROJECT_STATUS.md`).
@@ -31,7 +34,7 @@ Updated 2026-12-14. Version `0.1.0` prepared locally (untagged). No GitHub push,
 
 ## Actual test results (`v0.1.0`)
 
-Host: macOS arm64, `uv 0.13.7`, Docker `29.8.2` (OrbStack `linux/aarch64`), Gitleaks `8.30.1`, locked `uv.lock`. Suite: **148 tests** (106 unit + 42 integration; all 147 previous tests preserved + `--version` CLI test).
+Host: macOS arm64, `uv 0.13.7`, Docker `29.8.2` (OrbStack `linux/aarch64`), Gitleaks `8.30.1`, Bandit `1.9.4`, `pip-audit`, locked `uv.lock`. Suite: **157 tests** (114 unit + 43 integration; all previous tests preserved + 9 security regression tests).
 
 | Check / Environment | Result |
 | --- | --- |
@@ -39,15 +42,17 @@ Host: macOS arm64, `uv 0.13.7`, Docker `29.8.2` (OrbStack `linux/aarch64`), Gitl
 | `uv run --locked ruff check .` | Passed (0 errors) |
 | `uv run --locked ruff format --check .` | Passed (48 files) |
 | `uv run --locked mypy` + benchmark scripts | Passed (strict mode, 30 files) |
-| Python `3.11.15` (`pytest -q`, `.venv-3.11`) | **148 passed** (33.55s) |
-| Python `3.12.16` (`pytest -q`, `.venv`) | **148 passed** (33.56s) |
-| Python `3.13.12` (`pytest -q`, `.venv-3.13`) | **148 passed** (35.24s) |
-| Python `3.14.6` (`pytest -q`, `.venv-3.14`) | **148 passed** (33.80s) |
+| `bandit 1.9.4` (`src/`, `examples/`, `benchmarks/filesystem/*.py`) | Passed (**0 High, 0 Medium, 0 Low**) |
+| `pip-audit` (OSV & PyPI across 55 locked packages) | Passed (**0 known vulnerabilities**) |
+| Python `3.11.15` (`pytest -q`, `.venv-3.11`) | **157 passed** (30.36s) |
+| Python `3.12.16` (`pytest -q`, `.venv`) | **157 passed** (32.62s) |
+| Python `3.13.12` (`pytest -q`, `.venv-3.13`) | **157 passed** (36.30s) |
+| Python `3.14.6` (`pytest -q`, `.venv-3.14`) | **157 passed** (35.38s) |
 | `uv build --no-sources` | Passed (zero warnings; `.whl` + `.tar.gz`) |
 | Clean wheel & sdist install smoke tests | Passed (`mcpbudget 0.1.0`, `inspect`, `check`, `benchmark`, `workload diff`) |
 | Missing-dependency check (`--no-deps`) | Passed (raises clear `ModuleNotFoundError`) |
 | `./benchmarks/filesystem/reproduce.sh` | Passed (exit `0`, 17s; 35/35 assertions on all 4 runs) |
-| `gitleaks` (history + working tree + staged) | Passed (`0` leaks found) |
+| `gitleaks` (working tree + history) | Passed (`0` leaks found) |
 
 **Not executed locally:** Remote GitHub Actions on Ubuntu, macOS, and Windows runners.
 

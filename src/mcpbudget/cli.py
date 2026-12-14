@@ -337,7 +337,9 @@ def workload_run(
         if output is not None:
             _check_distinct_paths(output, [config], "JSON")
         if csv_output is not None:
-            _check_distinct_paths(csv_output, [config], "CSV")
+            _check_distinct_paths(
+                csv_output, [config] + ([output] if output is not None else []), "CSV"
+            )
         report = suite.run_suite(config, allow_calls=allow_calls, omit_timing=omit_timing)
         if output is not None:
             suite.write_workload_baseline(output, report, omit_timing=omit_timing)
@@ -407,7 +409,9 @@ def workload_check(
         if output is not None:
             _check_distinct_paths(output, protected, "JSON")
         if csv_output is not None:
-            _check_distinct_paths(csv_output, protected, "CSV")
+            _check_distinct_paths(
+                csv_output, protected + ([output] if output is not None else []), "CSV"
+            )
 
         settings, _, fingerprint = suite.load_suite_config(config)
         before = suite.read_workload_baseline(baseline)

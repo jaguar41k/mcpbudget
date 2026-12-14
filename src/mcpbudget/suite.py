@@ -13,7 +13,6 @@ import math
 import os
 import tempfile
 import time
-import tomllib
 from contextlib import AsyncExitStack
 from fractions import Fraction
 from importlib.metadata import version
@@ -36,10 +35,10 @@ from .assertions import (
     evaluate_cross_page,
     extract_records,
 )
-from .config import Count, Label, ServerConfig, StdioServer, TokenizerConfig
+from .config import Count, Label, ServerConfig, StdioServer, TokenizerConfig, read_toml_file
 from .inspection import canonical_json
 from .models import InspectionError, safe_identifier, unwrap_exception
-from .snapshots import MAX_FILE_BYTES
+from .snapshots import MAX_FILE_BYTES, Identifier
 from .tokenizers import Tiktoken, Tokenizer
 from .transports import _list_tools
 
@@ -116,8 +115,8 @@ class ScenarioConfig(_Strict):
     @field_validator("sizes")
     @classmethod
     def check_sizes(cls, sizes: list[int]) -> list[int]:
-        if any(isinstance(n, bool) or n < 1 for n in sizes):
-            raise ValueError("Sizes must be positive integers")
+        if any(isinstance(n, bool) or n < 1 or n > 2**53 - 1 for n in sizes):
+            raise ValueError("Sizes must be positive integers within safe JSON bounds")
         if sizes != sorted(set(sizes)):
             raise ValueError("Sizes must be strictly increasing and distinct")
         return sizes
@@ -224,9 +223,25 @@ def _load_manifest(
             {"fixture_id": settings.fixture_id, "inline": True}
         )
         return None, fingerprint
-    manifest_path = Path(settings.fixture_manifest)
-    if not manifest_path.is_absolute():
-        manifest_path = config_path.parent / manifest_path
+    raw_manifest_ref = settings.fixture_manifest
+    if any(ch == "\0" or not ch.isprintable() for ch in raw_manifest_ref):
+        raise InspectionError("config", "Invalid fixture_manifest path.")
+    manifest_rel = Path(raw_manifest_ref)
+    if manifest_rel.is_absolute():
+        raise InspectionError(
+            "config", "fixture_manifest must be a relative path inside the config directory."
+        )
+    try:
+        config_dir = config_path.resolve().parent
+        manifest_path = (config_dir / manifest_rel).resolve()
+        if not manifest_path.is_relative_to(config_dir):
+            raise InspectionError(
+                "config", "fixture_manifest must stay within the configuration directory."
+            )
+    except InspectionError:
+        raise
+    except (OSError, RuntimeError):
+        raise InspectionError("config", "Cannot resolve fixture_manifest path.") from None
     try:
         with manifest_path.open("rb") as stream:
             raw = stream.read(MAX_FILE_BYTES + 1)
@@ -275,8 +290,9 @@ def _resolve_manifest_entry(
 
 def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str]:
     try:
-        with path.open("rb") as stream:
-            config = WorkloadSuiteConfig.model_validate(tomllib.load(stream))
+        config = WorkloadSuiteConfig.model_validate(read_toml_file(path))
+    except InspectionError:
+        raise
     except OSError:
         raise InspectionError(
             "config", "Cannot read the specified workload configuration."
@@ -761,16 +777,16 @@ class _SizeResult(_Strict):
     sample_count: int = Field(ge=1)
     warmup_runs: int = Field(ge=0)
     correct: bool
-    errors: list[str]
+    errors: list[Identifier]
     budget_passed: bool
-    budget_violations: list[str]
-    failure_reasons: list[str]
+    budget_violations: list[Identifier]
+    failure_reasons: list[Identifier]
     passed: bool
 
 
 class _ScenarioReport(_Strict):
     name: Label
-    tool: str = Field(min_length=1)
+    tool: Identifier
     sizes: list[int] = Field(min_length=1)
     extract_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     assert_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -781,20 +797,20 @@ class WorkloadBaseline(_Strict):
     benchmark_version: int = Field(ge=1, le=1)
     synthetic: bool
     server_id: Label
-    server_name: str | None = None
-    server_version: str | None = None
+    server_name: Identifier | None = None
+    server_version: Identifier | None = None
     revision: Label | None = None
     transport: Literal["stdio", "streamable_http"]
-    protocol_version: str = Field(min_length=1)
-    sdk_version: str = Field(min_length=1)
-    mcpbudget_version: str = Field(min_length=1)
-    tokenizer: str = Field(min_length=1)
-    encoding: str = Field(min_length=1)
-    serialization: str = Field(min_length=1)
-    measurement: str = Field(min_length=1)
+    protocol_version: Identifier
+    sdk_version: Identifier
+    mcpbudget_version: Identifier
+    tokenizer: Identifier
+    encoding: Identifier
+    serialization: Identifier
+    measurement: Identifier
     fixture_id: Label
     fixture_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-    allowed_tools: list[str] = Field(min_length=1)
+    allowed_tools: list[Identifier] = Field(min_length=1)
     catalog: _CatalogSummary
     scenarios: list[_ScenarioReport] = Field(min_length=1)
     passed: bool
@@ -1130,6 +1146,13 @@ SUITE_CSV_COLUMNS = (
 )
 
 
+def _safe_csv_text(value: str) -> str:
+    """Neutralize spreadsheet formula prefixes in exported CSV text cells."""
+    if value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{value}"
+    return value
+
+
 def render_suite_csv(report: dict[str, Any]) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
@@ -1144,15 +1167,15 @@ def render_suite_csv(report: dict[str, Any]) -> str:
             writer.writerow(
                 [
                     "true" if report.get("synthetic") else "false",
-                    report["server_id"],
-                    report.get("server_version") or "",
-                    report.get("revision") or "",
-                    report["fixture_id"],
+                    _safe_csv_text(str(report["server_id"])),
+                    _safe_csv_text(str(report.get("server_version") or "")),
+                    _safe_csv_text(str(report.get("revision") or "")),
+                    _safe_csv_text(str(report["fixture_id"])),
                     report["fixture_fingerprint"],
-                    report["encoding"],
+                    _safe_csv_text(str(report["encoding"])),
                     report["catalog"]["total_schema_tokens"],
-                    scenario["name"],
-                    scenario["tool"],
+                    _safe_csv_text(str(scenario["name"])),
+                    _safe_csv_text(str(scenario["tool"])),
                     row["size"],
                     row["call_count"],
                     row["argument_tokens"],
@@ -1175,9 +1198,9 @@ def render_suite_csv(report: dict[str, Any]) -> str:
                     "true" if row["correct"] else "false",
                     "true" if row["budget_passed"] else "false",
                     "true" if row["passed"] else "false",
-                    ";".join(row["failure_reasons"]),
-                    ";".join(row["errors"]),
-                    ";".join(row["budget_violations"]),
+                    _safe_csv_text(";".join(row["failure_reasons"])),
+                    _safe_csv_text(";".join(row["errors"])),
+                    _safe_csv_text(";".join(row["budget_violations"])),
                 ]
             )
     return buffer.getvalue()

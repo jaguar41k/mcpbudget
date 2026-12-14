@@ -7,7 +7,6 @@ import io
 import os
 import sys
 import tempfile
-import tomllib
 from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
@@ -19,7 +18,7 @@ from mcp.types import CallToolResult
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ._search_server import REVISIONS
-from .config import Count, TokenizerConfig
+from .config import Count, TokenizerConfig, read_toml_file
 from .inspection import canonical_json
 from .models import InspectionError, unwrap_exception
 from .tokenizers import Tiktoken, Tokenizer
@@ -220,8 +219,9 @@ def run(path: Path, *, allow_calls: bool, revision: str | None = None) -> dict[s
         raise InspectionError("config", "Synthetic search requires explicit --allow-calls.")
     selected = _select_revisions(revision)
     try:
-        with path.open("rb") as stream:
-            config = Workload.model_validate(tomllib.load(stream))
+        config = Workload.model_validate(read_toml_file(path))
+    except InspectionError:
+        raise
     except (OSError, ValueError, RecursionError):
         raise InspectionError(
             "config",

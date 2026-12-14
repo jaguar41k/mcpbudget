@@ -297,3 +297,11 @@ def test_render_reports_combined_correctness_and_budget_failures() -> None:
     }
     rendered = workload.render(report)
     assert "FAIL count, ids_or_order; growth" in rendered
+
+
+def test_oversized_workload_toml_is_rejected(tmp_path: Path) -> None:
+    huge = tmp_path / "huge.toml"
+    huge.write_bytes(b"#" * (1024 * 1024 + 16))
+    with pytest.raises(InspectionError, match="1 MiB") as err:
+        workload.run(huge, allow_calls=True)
+    assert err.value.code == "config"

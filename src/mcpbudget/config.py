@@ -9,6 +9,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .models import InspectionError, safe_identifier
 
+MAX_CONFIG_BYTES = 1 * 1024 * 1024
+MAX_URL_LENGTH = 2048
+
+
+def read_toml_file(path: Path) -> dict[str, object]:
+    """Read and parse a bounded UTF-8 TOML file without unbounded memory allocation."""
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_CONFIG_BYTES + 1)
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise InspectionError("config", "Configuration file exceeds the 1 MiB limit.")
+    return tomllib.loads(raw.decode("utf-8"))
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
@@ -39,10 +51,19 @@ class HttpServer(_Connection):
     @classmethod
     def validate_url(cls, value: str) -> str:
         # Keep the target explicit. No query credentials, fragments or URL userinfo.
-        if any(c.isspace() or not c.isprintable() or c in "\\?#" for c in value):
+        if (
+            not value
+            or len(value) > MAX_URL_LENGTH
+            or any(c.isspace() or not c.isprintable() or c in "\\?#" for c in value)
+        ):
             raise ValueError("Unexpected URL character")
         parts = urlsplit(value)
-        if not parts.hostname or parts.username is not None or parts.port == 0:
+        if (
+            not parts.hostname
+            or parts.username is not None
+            or parts.password is not None
+            or parts.port == 0
+        ):
             raise ValueError("Invalid origin")
         if parts.scheme != "https" and not (
             parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1", "::1"}
@@ -118,8 +139,9 @@ class Config(_Strict):
 
 def load_config(path: Path) -> Config:
     try:
-        with path.open("rb") as stream:
-            return Config.model_validate(tomllib.load(stream))
+        return Config.model_validate(read_toml_file(path))
+    except InspectionError:
+        raise
     except OSError:
         raise InspectionError("config", "Cannot read the specified configuration file.") from None
     except ValidationError as exc:

@@ -52,7 +52,7 @@ class AssertionSpec(_Strict):
     """Declarative record assertions evaluated without code execution."""
 
     count_equals_size: bool = False
-    expected_count: int | None = Field(default=None, ge=0)
+    expected_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
     id_field: str = Field(default="id", min_length=1)
     unique_ids: bool = True
     ordered: bool = True

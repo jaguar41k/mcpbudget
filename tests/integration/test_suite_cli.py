@@ -284,6 +284,21 @@ def test_workload_timeout_response_limit_and_output_guards(tmp_path: Path) -> No
     )
     assert guard_err["error"]["code"] == "config"
 
+    same_out = tmp_path / "same.out"
+    same_err = _run_cli(
+        "workload",
+        "run",
+        "-c",
+        slow_cfg,
+        "--allow-calls",
+        "-o",
+        same_out,
+        "--csv",
+        same_out,
+        expected_exit=2,
+    )
+    assert same_err["error"]["code"] == "config"
+
 
 @pytest.mark.asyncio
 async def test_caller_can_cancel_running_workload_suite(tmp_path: Path) -> None:

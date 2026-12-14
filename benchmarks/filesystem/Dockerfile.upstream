@@ -1,6 +1,6 @@
 # Hardened, non-root container image for pinned upstream @modelcontextprotocol/server-filesystem.
 # Installs with --ignore-scripts so no npm postinstall lifecycle hooks execute.
-FROM node:22-alpine
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 
 ARG SERVER_VERSION=2.4.3
 

@@ -102,7 +102,7 @@ All three bundled synthetic search revisions expose identical **106-token** cata
 
 * `inspect`, `snapshot`, `diff`, and `check` are discovery-only and never invoke discovered tools.
 * Active tool calls (`benchmark`, `workload run`, live `workload check`) require both `--allow-calls` and an explicit `allowed_tools` allowlist.
-* **MCPBudget does not safely execute arbitrary untrusted MCP servers without external isolation.** Because the official MCP Python SDK (`mcp 2.3.0`) buffers stdio lines and `application/json` HTTP bodies before MCPBudget's byte limits run, post-decode size checks do not prevent pre-decode memory exhaustion. Run external MCP servers in restricted containers (`--network=none --read-only --user=65534:65534 --cap-drop=ALL --security-opt=no-new-privileges --memory=256m --cpus=1 --pids-limit=64` with read-only synthetic fixtures). See [SECURITY.md](SECURITY.md).
+* **MCPBudget does not safely execute arbitrary untrusted MCP servers without external isolation.** Because the official MCP Python SDK (`mcp 2.3.0`) buffers stdio lines and `application/json` HTTP bodies before MCPBudget's byte limits run, post-decode size checks do not prevent pre-decode memory exhaustion in the MCPBudget client process. Run external MCP servers in restricted containers (`--network=none --read-only --user=65534:65534 --cap-drop=ALL --security-opt=no-new-privileges --memory=256m --cpus=1 --pids-limit=64` with read-only synthetic fixtures) **and** apply OS/container memory and runtime limits to the MCPBudget client process itself when evaluating unfamiliar servers. See [SECURITY.md](SECURITY.md).
 
 ## Documentation
 

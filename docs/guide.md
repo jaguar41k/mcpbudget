@@ -222,7 +222,7 @@ See [benchmarks/filesystem/README.md](../benchmarks/filesystem/README.md) and [b
 ## 10. Security boundaries & known limitations
 
 * **No built-in sandbox:** Always isolate unfamiliar external MCP servers inside `--network=none`, `--read-only`, non-root containers with memory/CPU/PID limits and read-only synthetic fixtures. See [SECURITY.md](../SECURITY.md).
-* **Post-decode SDK buffering (`mcp 2.3.0`):** `stdio_client` and `streamable_http` (`application/json`) buffer messages before MCPBudget's `4 MiB` catalog limit or `max_response_bytes` limit runs. Post-decode byte checks do not prevent pre-decode memory exhaustion; external cgroup limits are required.
+* **Post-decode SDK buffering (`mcp 2.3.0`):** `stdio_client` and `streamable_http` (`application/json`) buffer messages before MCPBudget's `4 MiB` catalog limit or `max_response_bytes` limit runs. Post-decode byte checks do not prevent pre-decode memory exhaustion in the MCPBudget client process; isolating only the server container is not enough—apply OS/container memory and runtime limits to the MCPBudget client process itself for unfamiliar servers.
 * **Estimated serialized tokens != provider usage:** Counts measure canonical serialized JSON (`o200k_base` or `cl100k_base`), not provider billing or client-specific prompt projections.
 * **Correctness != general semantic equivalence:** Assertions verify only the declared fixture contract.
 

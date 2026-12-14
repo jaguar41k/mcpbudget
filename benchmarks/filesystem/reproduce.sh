@@ -27,7 +27,8 @@ docker volume create mcpbudget-fs-fixtures >/dev/null
 docker run --rm --network=none \
   -v "$BENCH_DIR/.fixtures:/src:ro" \
   -v mcpbudget-fs-fixtures:/dst \
-  node:22-alpine sh -c 'cp -R /src/. /dst/ && chmod -R a+rX /dst'
+  node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 \
+  sh -c 'cp -R /src/. /dst/ && chmod -R a+rX /dst'
 
 echo "4/6 Running upstream @modelcontextprotocol/server-filesystem@2026.8.31..."
 uv run --locked mcpbudget workload run \

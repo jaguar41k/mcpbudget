@@ -17,6 +17,7 @@ from mcpbudget.suite import (
     load_suite_config,
     nearest_rank_percentile,
     read_workload_baseline,
+    render_suite_csv,
     summarize_timing,
     write_workload_baseline,
 )
@@ -288,3 +289,76 @@ def test_comparison_distinguishes_budget_and_correctness_regressions() -> None:
     assert row["budget_passed"] is True
     assert row["current_correct"] is False
     assert row["failure_reasons"] == ["correctness"]
+
+
+def test_fixture_manifest_blocks_absolute_traversal_and_symlink_escape(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"secret": true}', encoding="utf-8")
+    subdir = tmp_path / "cfg"
+    subdir.mkdir()
+    symlink = subdir / "link.json"
+    symlink.symlink_to(outside)
+
+    for bad_ref in (str(outside), "../outside.json", "link.json", "manifest\n.json"):
+        cfg = subdir / "workload.toml"
+        cfg.write_text(
+            VALID_SUITE.replace(
+                'fixture_id = "fix-v1"',
+                f'fixture_id = "fix-v1"\nfixture_manifest = {json.dumps(bad_ref)}',
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(InspectionError) as err:
+            load_suite_config(cfg)
+        assert err.value.code == "config"
+        assert "outside" not in str(err.value)
+
+
+def test_oversized_suite_toml_and_unsafe_sizes_rejected(tmp_path: Path) -> None:
+    huge = tmp_path / "huge.toml"
+    huge.write_bytes(b"#" * (1024 * 1024 + 16))
+    with pytest.raises(InspectionError, match="1 MiB") as err:
+        load_suite_config(huge)
+    assert err.value.code == "config"
+
+    huge_size = tmp_path / "huge_size.toml"
+    huge_size.write_text(
+        VALID_SUITE.replace("sizes = [1, 10]", f"sizes = [1, {2**53}]"), encoding="utf-8"
+    )
+    with pytest.raises(InspectionError) as size_err:
+        load_suite_config(huge_size)
+    assert size_err.value.code == "config"
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("server_version", "\x1b[31mPWNED"),
+        ("server_version", "1.0\n::error::injected"),
+        ("server_name", "\u202e1.0"),
+        ("encoding", "##[error]pwn"),
+    ],
+)
+def test_workload_baseline_rejects_terminal_escapes_and_ci_markers(
+    tmp_path: Path, field: str, bad_value: str
+) -> None:
+    target = tmp_path / "evil.json"
+    target.write_text(json.dumps(_baseline_payload(**{field: bad_value})), encoding="utf-8")
+    with pytest.raises(InspectionError) as err:
+        read_workload_baseline(target)
+    assert err.value.code == "baseline"
+
+    evil_errors = _baseline_payload()
+    evil_errors["scenarios"][0]["results"][0]["errors"] = ["\x1b]52;c;abc\x07"]
+    target.write_text(json.dumps(evil_errors), encoding="utf-8")
+    with pytest.raises(InspectionError) as err2:
+        read_workload_baseline(target)
+    assert err2.value.code == "baseline"
+
+
+def test_suite_csv_neutralizes_spreadsheet_formula_prefixes() -> None:
+    payload = _baseline_payload(server_version="=cmd|' /C calc'!A0")
+    payload["scenarios"][0]["tool"] = "@SUM(1+1)"
+    csv_text = render_suite_csv(payload)
+    assert "'=cmd|' /C calc'!A0" in csv_text
+    assert "'@SUM(1+1)" in csv_text
