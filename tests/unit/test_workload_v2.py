@@ -313,3 +313,58 @@ assert={expected_count=2}
         update={"secondary_counts": {"child": 1}, "errors": ["check:child:count"]}
     )
     s._verify_trial_evidence(wrong, scenario, size)
+
+
+def test_shared_extractors_per_size(tmp_path: Path) -> None:
+    cfg = (
+        CONFIG.replace("sizes=[1]", "sizes=[1,2]")
+        + """
+[[scenarios.checks]]
+name="other"
+extract={adapter="text_json",name_field="unused",ignore_blank=false}
+assert={count_equals_size=true}
+"""
+    )
+    path = tmp_path / "workload.toml"
+    path.write_text(cfg)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {"scenarios": {"case": {"1": {"expected_count": 1}, "2": {"expected_count": 1}}}}
+        )
+    )
+    with pytest.raises(InspectionError, match="Conflicting record counts"):
+        s.load_suite_config(path)
+    path.write_text(cfg.replace('name_field="unused"', 'path=["nested"]'))
+    s.load_suite_config(path)
+    path.write_text(cfg)
+    manifest.write_text(
+        json.dumps(
+            {"scenarios": {"case": {"1": {"expected_count": 1}, "2": {"expected_count": 2}}}}
+        )
+    )
+    s.load_suite_config(path)
+
+
+def test_shared_record_constraints() -> None:
+    def check(specs: list[a.AssertionSpec]) -> None:
+        a.validate_shared_projection([a.compose_assertions(item, None, 1) for item in specs])
+
+    spec = a.AssertionSpec
+    ordered = spec(expected_ids=["a", "b"])
+    check([ordered, spec(expected_ids=["b", "a"], ordered=False)])
+    check([ordered, spec(expected_ids=["x", "y"], id_field="other")])
+    check([spec(expected_count=0, expected_values={"x": 1}), spec(expected_values={"x": 2})])
+    check([spec(exact_records=[{"x": 1}]), spec(exact_records=[{"y": 2}])])
+    for pair in (
+        [ordered, spec(expected_ids=["b", "a"])],
+        [
+            spec(ordered=False, exact_records=[{"id": "a", "x": 1}]),
+            spec(ordered=False, exact_records=[{"id": "a", "x": False}]),
+        ],
+        [ordered, spec(expected_values={"id": "a"})],
+        [spec(exact_records=[{"x": 1}]), spec(exact_records=[{"x": True}])],
+        [spec(expected_count=1, required_fields=["x"]), spec(expected_values={"x": None})],
+    ):
+        with pytest.raises(InspectionError):
+            check(pair)

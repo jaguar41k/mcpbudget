@@ -60,3 +60,13 @@ Include:
 Never include real credentials, private tool names, private URLs, or unredacted server logs in reports.
 
 > **Maintainer pre-launch check:** Before making the repository public or announcing `v0.1.0`, confirm **Private vulnerability reporting** is enabled under `Settings -> Code security -> Private vulnerability reporting` on `https://github.com/jaguar41k/mcpbudget` (or add a dedicated security contact email in this file before public announcement).
+
+### Output destinations
+
+Preflight rejects directories and links to directories, including ancestors
+used to reach any input. It checks existing inode aliases and conservatively
+reserves equivalent names using NFD before and after Unicode case folding.
+This can reject distinct names on case-sensitive volumes. Filesystem-specific
+aliases beyond these checks and concurrent path changes can escape detection.
+Use a private, stable output directory. Each replacement is atomic individually.
+A later I/O failure cannot roll back an earlier successful replacement.

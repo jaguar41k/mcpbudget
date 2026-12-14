@@ -56,6 +56,7 @@ from .assertions import (
     evaluate_assertions,
     evaluate_cross_page,
     extract_records,
+    validate_shared_projection,
 )
 from .config import Count, Label, ServerConfig, StdioServer, TokenizerConfig, read_toml_file
 from .inspection import canonical_json
@@ -410,6 +411,20 @@ def _resolve_manifest_entry(
     return _resolve_manifest_entry_for_spec(manifest, scenario.assertions, size)
 
 
+def _projection_key(extract: ExtractConfig) -> str:
+    """Compare effective options without changing format 2 fingerprints."""
+    options = extract.model_dump()
+    if extract.flatten_children is None:
+        options.pop("name_field")
+    if extract.adapter != "text_lines":
+        options.pop("ignore_blank")
+    else:
+        options["ignore_prefixes"] = sorted(extract.ignore_prefixes)
+        if not extract.prefix_tags:
+            options.pop("trailing_size")
+    return canonical_json(options)
+
+
 def build_workload_plan(
     config: WorkloadSuiteConfig,
     manifest: dict[str, Any] | None,
@@ -486,15 +501,22 @@ def build_workload_plan(
             # Send the same map ordering we fingerprint, including nested arguments.
             calls = json.loads(canonical_json(_build_call_arguments(scenario, size)))
             canonical_args = canonical_json(calls[0] if len(calls) == 1 else calls)
+            primary = compose_assertions(scenario.assertions, manifest_slice[str(size)], size)
+            projections = {_projection_key(scenario.extract): [primary]}
+            for secondary in per_size_secondary[size]:
+                projections.setdefault(_projection_key(secondary.extract), []).append(
+                    secondary.assertions
+                )
+            for specs in projections.values():
+                if len(specs) > 1:
+                    validate_shared_projection(specs)
             size_plans.append(
                 PlannedSize(
                     size=size,
                     call_count=len(calls),
                     calls=tuple(calls),
                     canonical_arguments=canonical_args,
-                    assertions=compose_assertions(
-                        scenario.assertions, manifest_slice[str(size)], size
-                    ),
+                    assertions=primary,
                     secondary_checks=tuple(per_size_secondary[size]),
                 )
             )
@@ -1425,7 +1447,7 @@ def _verify_trial_evidence(trial: _Trial, scenario: PlannedScenario, size: Plann
     ]
     observed: dict[str, int] = {}
     for prefix, extract, spec, count in observations:
-        if observed.setdefault(canonical_json(extract.model_dump()), count) != count:
+        if observed.setdefault(_projection_key(extract), count) != count:
             raise InspectionError("baseline", "Identical extractors returned inconsistent counts.")
         mismatch = spec.expected_count is not None and count != spec.expected_count
         if mismatch != (prefix + "count" in trial.errors):

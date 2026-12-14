@@ -5,6 +5,21 @@ candidate on `hotfix/correctness-v0.1.1-final`, based on `7e28eee`.
 Independent review and the owner's decision are pending. Nothing has
 been published, tagged, merged or pushed during recovery.
 
+## Targeted follow-up to bdb6a0d
+
+B1 reserves Unicode aliases with NFD before and after case folding and
+protects directories and links to directories before writing. B2 groups
+effective projections after resolving each size, including manifest rules.
+It rejects provable count and record conflicts before server startup.
+Format 2 and its fingerprints are unchanged.
+
+Seven CLI regressions failed with the earlier wheel and passed with the
+replacement. The original 25-pair compatibility matrix, fresh live and
+offline controls, budget changes and aggregate mutations reproduced their
+expected decisions. Historical Filesystem outputs remain byte-identical.
+Filesystem alias rules, concurrent changes and the limits of shared
+projection checks are documented in SECURITY.md and docs/workload-contract.md.
+
 ## Correctness boundary
 
 The independent retest supersedes earlier claims of workload compatibility.

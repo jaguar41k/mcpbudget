@@ -10,7 +10,7 @@ MCPBudget is an open-source CLI and regression testing framework for Model Conte
 >
 > Authentic old results can contain false PASS flags even with unchanged inputs.
 > Regenerate both sides with 0.1.1 and invalidate CI caches. See
-> [migration and negative control](docs/workload-migration.md).
+> [migration and negative control](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-migration.md).
 
 ## Why correctness-aware context testing?
 

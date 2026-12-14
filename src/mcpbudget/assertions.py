@@ -313,6 +313,89 @@ def compose_assertions(
     )
 
 
+def validate_shared_projection(specs: list[AssertionSpec]) -> None:
+    """Check necessary conditions for one extracted list, after per-size composition."""
+    counts = {s.expected_count for s in specs if s.expected_count is not None}
+    if len(counts) > 1:
+        raise InspectionError("config", "Conflicting record counts for identical extractors.")
+    # Per-record predicates alone may all hold on an empty list.
+    count = next(iter(counts), 0)
+    if not count:
+        return
+
+    def conflict() -> None:
+        raise InspectionError("config", "Conflicting record constraints for identical extractors.")
+
+    required = {key for spec in specs for key in spec.required_fields}
+    constants: dict[str, Any] = {}
+    for spec in specs:
+        for key, value in (spec.expected_values or {}).items():
+            if not _values_equal(constants.setdefault(key, value), value):
+                conflict()
+
+    def merge_fields(merged: dict[str, Any], row: dict[str, Any]) -> None:
+        for key, value in row.items():
+            if not _values_equal(merged.setdefault(key, value), value):
+                conflict()
+
+    ordered_rows: dict[int, dict[str, Any]] = {}
+    for spec in specs:
+        if spec.ordered:
+            for index, row in enumerate(spec.exact_records or []):
+                merge_fields(ordered_rows.setdefault(index, {}), row)
+
+    # ID requirements constrain the same column only. An unordered list
+    # supplies a multiset, never positional information.
+    for field in {s.id_field for s in specs}:
+        group = [s for s in specs if s.id_field == field]
+        unique = any(
+            s.unique_ids or s.cross_page_unique or (not s.ordered and s.exact_records is not None)
+            for s in group
+        )
+        sequence: list[str] | None = None
+        total: list[str] | None = None
+        for spec in group:
+            for ids in (spec.expected_ids, spec.expected_total_ids):
+                if ids is not None:
+                    if total is not None and Counter(total) != Counter(ids):
+                        conflict()
+                    total = ids
+            if spec.ordered and spec.expected_ids is not None:
+                if sequence is not None and sequence != spec.expected_ids:
+                    conflict()
+                sequence = spec.expected_ids
+        # Apply the existing local contradiction rules to shared facts.
+        common = AssertionSpec(
+            id_field=field,
+            unique_ids=unique,
+            expected_count=count,
+            expected_values=constants,
+            required_fields=sorted(required),
+            expected_ids=sequence,
+            expected_total_ids=total,
+        )
+        compose_assertions(
+            common.model_copy(update={"exact_records": list(ordered_rows.values()) or None}),
+            None,
+            None,
+        )
+        keyed: dict[str, dict[str, Any]] = {}
+        for spec in group:
+            if not spec.ordered and spec.exact_records is not None:
+                for key, row in _index_unordered_exact_records(spec.exact_records, field).items():
+                    merge_fields(keyed.setdefault(key, {}), row)
+        if keyed:
+            for index, row in ordered_rows.items():
+                row_id = sequence[index] if sequence else _extract_id(row, field)
+                if row_id is not None:
+                    merge_fields(keyed.setdefault(row_id, {}), row)
+            compose_assertions(
+                common.model_copy(update={"exact_records": list(keyed.values()), "ordered": False}),
+                None,
+                None,
+            )
+
+
 @dataclass(frozen=True)
 class AssertionOutcome:
     returned_record_count: int

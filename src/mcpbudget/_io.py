@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 import unicodedata
 from pathlib import Path
@@ -24,7 +25,8 @@ def _paths_collide(target: Path, existing: Path) -> bool:
     # New outputs have no inode yet. Conservatively reserve equivalent names
     # even on case-sensitive volumes, including decomposed Unicode aliases.
     def portable(path: Path) -> str:
-        return unicodedata.normalize("NFD", str(path).casefold())
+        normalized = unicodedata.normalize("NFD", str(path))
+        return unicodedata.normalize("NFD", normalized.casefold())
 
     if (
         portable(target_link_loc) == portable(existing_link_loc)
@@ -46,6 +48,14 @@ def _paths_collide(target: Path, existing: Path) -> bool:
 def check_distinct_paths(target: Path, protected: list[Path], label: str) -> None:
     """Ensure an output path cannot overwrite any input path or another output."""
     try:
+        # Every traversable ancestor of every input, including a symlink
+        # anywhere in its directory chain, resolves to a directory. Follow
+        # the final link here even though os.replace would replace the link.
+        try:
+            if stat.S_ISDIR(target.stat().st_mode):
+                raise InspectionError("config", f"Output {label} cannot replace a directory.")
+        except FileNotFoundError:
+            pass
         for existing in protected:
             if _paths_collide(target, existing):
                 raise InspectionError("config", f"Output {label} path must not overwrite inputs.")

@@ -64,3 +64,12 @@ Only use measurements from trusted, immutable producers. Offline validation
 cannot authenticate a file, recover discarded response values, prove content
 stability, or identify the actual remote endpoint. A coordinated forgery or
 a wrong fixture declaration can satisfy every structural constraint.
+
+### Shared projections
+
+After resolving each size, group primary and additional checks by effective
+extractor options. Disjoint paths or adapters remain independent. Reject
+incompatible counts before startup. For a required nonempty list also check
+shared field constraints, ordered positions and identifiers on the same
+column. No general satisfiability guarantee is implied. Existing format 2
+fingerprints and interpretation of valid measurements remain unchanged.
