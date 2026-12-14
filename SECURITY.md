@@ -34,7 +34,9 @@ Discovery over stdio still executes the specified program, and Streamable HTTP s
 * Declarative workload assertions (`src/mcpbudget/assertions.py`) use strict Pydantic configs and fixed, non-executable adapters (`structured_json`, `text_json`, `text_lines`) with literal `{size}` / `{page}` placeholders only — no Python `eval`, no shell evaluation, and no user-supplied regexes.
 * `safe_identifier` rejects empty identifiers, names longer than 256 characters, nonprintable/control/bidi characters, and legacy CI command markers (`##[`).
 * Snapshots omit raw tool definitions by default (`--include-definitions` writes them to the file only, never to `--json` stdout) and never persist connection commands, arguments, or URLs.
-* `read_snapshot`, `read_workload_baseline`, and manifest loading cap reads at `32 MiB`, reject duplicate JSON keys, and reject non-RFC 8259 constants (`NaN`, `Infinity`, `-Infinity`).
+* **Configured tool arguments in workload artifacts:** Workload JSON artifacts (`benchmark_version = 2`) persist configured `canonical_arguments` (effective tool call arguments) so offline checks can validate argument contract compatibility. Do **not** assume workload JSON artifacts are free of sensitive data simply because raw server responses are omitted; always use synthetic, non-sensitive workload arguments. Format 2 adds local trial equality groups and counts without exposing response digests.
+* **Artifact trust boundary:** `read_snapshot`, `read_workload_baseline`, and manifest loading cap reads at `32 MiB`, reject duplicate JSON keys, reject non-RFC 8259 constants (`NaN`, `Infinity`, `-Infinity`), and validate schema/consistency invariants (1:1 size-to-result rows, numeric timing bounds, consistent pass/error flags). Structural validation does **not** cryptographically authenticate externally supplied artifacts; treat artifacts from untrusted sources as untrusted data.
+* **Output collision & CSV export protection:** Output writers refuse to overwrite any input path (including resolved `fixture_manifest`, symlinks, and hard links) before writing anything, and CSV export validates finite nonnegative timing metrics while neutralizing spreadsheet formula prefixes (including leading-whitespace variants).
 
 ## Supported versions
 
@@ -58,3 +60,13 @@ Include:
 Never include real credentials, private tool names, private URLs, or unredacted server logs in reports.
 
 > **Maintainer pre-launch check:** Before making the repository public or announcing `v0.1.0`, confirm **Private vulnerability reporting** is enabled under `Settings -> Code security -> Private vulnerability reporting` on `https://github.com/jaguar41k/mcpbudget` (or add a dedicated security contact email in this file before public announcement).
+
+### Output destinations
+
+Preflight rejects directories and links to directories, including ancestors
+used to reach any input. It checks existing inode aliases and conservatively
+reserves equivalent names using NFD before and after Unicode case folding.
+This can reject distinct names on case-sensitive volumes. Filesystem-specific
+aliases beyond these checks and concurrent path changes can escape detection.
+Use a private, stable output directory. Each replacement is atomic individually.
+A later I/O failure cannot roll back an earlier successful replacement.

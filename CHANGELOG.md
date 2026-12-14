@@ -1,6 +1,31 @@
 # Changelog
 
-## 0.1.0 — Release preparation (untagged locally)
+## 0.1.1 — Urgent correctness recovery hotfix
+
+**Breaking change for workload evidence.** [Regenerate both sides and invalidate CI caches](docs/workload-migration.md).
+Format 2 versions assertion and extraction semantics together. It validates
+per-trial aggregates, absolute run policy, required counts and sampling settings.
+Ambiguous prefixes, contradictory manifests and unsupported arguments fail
+preflight. Undefined cost fails a configured per-record limit. Informational
+diffs return null verdicts. New output names reserve equivalent case and
+Unicode spellings conservatively.
+
+Corrective release branched from published `v0.1.0` (`f9b51d9`) addressing correctness, artifact integrity, file-safety, CSV, and documentation defects identified in an independent audit (C1–C4, C6, C10–C15):
+
+* **Stale offline contract detection (C1):** Added a single deterministic `WorkloadExecutionPlan` (`build_workload_plan` / `ensure_artifact_matches_plan`) shared by live `workload run` and offline/live `workload check`. Offline checks validate both `--baseline` and `--current` against the current TOML configuration (scenario names, tools, sizes, call arguments, pagination overlays, extraction/assertion fingerprints, fixture fingerprint, encoding, serialization, and measurement), returning exit `2` (`incompatible`) on stale contracts while continuing to allow intentional budget-only policy changes. Live `workload check` validates `--baseline` against the plan before spawning any server.
+* **Recursive type-aware assertions & keyed ID safety (C2):** Replaced Python `==` with explicit recursive, type-aware JSON comparison (`True != 1`, `False != 0`, `1 != 1.0`, `-0.0 != 0.0`, nested arrays and objects). Rejected unordered `exact_records` missing valid unique identifiers instead of silently discarding them, failed `unique_ids = true` when records lack valid IDs (`missing_ids`), documented exact numeric/Unicode/integer-ID normalization semantics, and added support for nested JSON expected values consistently across TOML and manifests.
+* **Strict manifest validation & unconditional union completeness (C3):** Added `ManifestEntry` strict Pydantic validation before execution and in direct API calls (rejecting mistyped fields or unknown keys instead of ignoring them), and enforced `expected_total_ids` unconditionally including on single-call workloads without `cross_page_unique`.
+* **Workload artifact integrity (C4):** Added strict invariants on `WorkloadBaseline`, `_ScenarioReport`, `_SizeResult`, and `_TimingMetadata` rejecting empty results, missing/extra/duplicate sizes, duplicate scenario names, invalid numeric/bool types, malformed timing values, and inconsistent `correct`/`budget_passed`/`failure_reasons`/`passed` flags with exit `2` and structured JSON errors (never uncaught exceptions). Documented the artifact structural-validation trust boundary.
+* **Input path protection, CSV safety, privacy & precision (C6, C10, C11, C12, C13):**
+  * Centralized atomic writes and path-collision guards (`_io.py`) protecting all inputs—including resolved `fixture_manifest`, relative/absolute paths, symlinks, and hard links—from every output writer before execution or writing.
+  * Validated timing metrics as finite nonnegative numbers and neutralized leading-whitespace spreadsheet formula prefixes in CSV exports.
+  * Distinguished metric stability (`size_stable_across_trials`) from in-memory canonical serialized response-content digest stability (`content_stable_across_trials`); `deterministic_across_trials` now requires both.
+  * Evaluated `max_tokens_per_useful_result` budgets on exact unrounded rational ratios (`Fraction`) and fixed `valid_record_count` for ordered `exact_records` failures.
+  * Clearly documented that workload JSON artifacts persist configured `canonical_arguments` and distinguished measured, checked, unchecked, and unknown host model-input representations across docs.
+* **Optional multi-check & opt-in channel parity:** Added optional `[[scenarios.checks]]` secondary extract+assert blocks and opt-in `require_text_structured_equivalence = true` (default `false`) without altering `v0.1.0` fingerprints for existing configs.
+* **Harness & cleanup (C14, C15):** Updated `benchmarks/filesystem/reproduce.sh` to use unique per-run ephemeral Docker volumes with scoped cleanup, and removed dead code branches and duplicated atomic writers.
+
+## 0.1.0 — Published release (`v0.1.0`, `f9b51d9`)
 
 ### M4 release engineering, security hardening & documentation
 * Prepared `0.1.0` package metadata under PyPI distribution name `mcpbudget-cli` (keeping the `mcpbudget` import namespace and `mcpbudget` CLI entry point unchanged; PEP 621 keywords/classifiers, final GitHub `[project.urls]`, PEP 639 MIT license metadata, absolute GitHub URLs in `README.md` for PyPI rendering, expanded sdist `source-include`) and added `mcpbudget --version` / `-V`.

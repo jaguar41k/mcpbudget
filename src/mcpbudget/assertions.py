@@ -2,22 +2,157 @@
 
 No executable expressions, Python evaluation, or arbitrary user regexes.
 Correctness is defined exclusively by the configured adapter and assertion rules.
+
+Numeric and identifier policy:
+- Field value equality is strictly recursive and type-aware: ``bool``, ``int``,
+  ``float``, ``str``, ``None``, ``list``, and ``dict`` are distinct JSON types.
+  In particular, ``True != 1``, ``False != 0``, and ``1 != 1.0``.
+- Finite floats compare by exact IEEE-754 value with signed zero distinguished
+  (``-0.0 != 0.0``); ``NaN`` and infinities are rejected.
+- Record identifiers extracted via ``id_field`` accept non-empty strings (compared
+  by exact Unicode code points with no implicit NFC/NFD normalization or trimming)
+  and exact integers (excluding ``bool`` and ``float``), which canonicalize to
+  base-10 strings for ID matching and uniqueness checks (so ``1`` and ``"1"``
+  normalize to ``"1"`` and collide under ``unique_ids = true``). Field value
+  comparisons inside ``exact_records`` and ``expected_values`` remain strictly
+  type-aware without integer-to-string coercion.
 """
 
+from __future__ import annotations
+
 import json
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from mcp.types import CallToolResult
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .models import InspectionError
 
 Scalar = str | int | float | bool | None
+MAX_JSON_VALUE_DEPTH = 64
+
+
+def _ensure_json_value(value: Any) -> Any:
+    _validate_json_value(value)
+    return value
+
+
+JsonValue = Annotated[Any, AfterValidator(_ensure_json_value)]
 
 _TRAILING_SIZE_RE = re.compile(r"\s{2,}([0-9]+(?:\.[0-9]+)?\s*(?:B|KB|MB|GB|TB))$")
+
+
+def _non_empty_id(value: str) -> str:
+    if not value:
+        raise ValueError("Identifier must be a non-empty string")
+    return value
+
+
+NonEmptyId = Annotated[str, AfterValidator(_non_empty_id)]
+
+
+def _validate_json_value(value: Any, *, max_depth: int = MAX_JSON_VALUE_DEPTH) -> None:
+    """Iteratively validate that a value is strict finite JSON within max_depth."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > max_depth:
+            raise ValueError("Expected value nesting exceeds maximum depth")
+        if isinstance(current, str):
+            current.encode("utf-8")
+            continue
+        if current is None or isinstance(current, (bool, int)):
+            continue
+        if isinstance(current, float):
+            if not math.isfinite(current):
+                raise ValueError("Expected numeric values must be finite")
+            continue
+        if isinstance(current, list):
+            for item in current:
+                stack.append((item, depth + 1))
+            continue
+        if isinstance(current, dict):
+            for key, item in current.items():
+                if not isinstance(key, str):
+                    raise ValueError("Expected JSON object keys must be strings")
+                key.encode("utf-8")
+                stack.append((item, depth + 1))
+            continue
+        raise ValueError("Unsupported non-JSON value type")
+
+
+def _values_equal(actual: Any, expected: Any) -> bool:
+    """Explicit recursive, type-aware JSON value comparison.
+
+    Never equates bool with int (True != 1) or int with float (1 != 1.0).
+    """
+    stack: list[tuple[Any, Any]] = [(actual, expected)]
+    while stack:
+        left, right = stack.pop()
+        if type(left) is not type(right):
+            return False
+        if left is None or isinstance(left, (bool, int, str)):
+            if left != right:
+                return False
+            continue
+        if isinstance(left, float):
+            if not math.isfinite(left) or not math.isfinite(right):
+                return False
+            if left == 0.0 and right == 0.0:
+                if math.copysign(1.0, left) != math.copysign(1.0, right):
+                    return False
+                continue
+            if left != right:
+                return False
+            continue
+        if isinstance(left, list):
+            if len(left) != len(right):
+                return False
+            for left_item, right_item in zip(left, right, strict=True):
+                stack.append((left_item, right_item))
+            continue
+        if isinstance(left, dict):
+            if left.keys() != right.keys():
+                return False
+            for key, right_val in right.items():
+                stack.append((left[key], right_val))
+            continue
+        return False
+    return True
+
+
+def _extract_id(record: dict[str, Any], id_field: str) -> str | None:
+    """Extract a canonical string identifier from a record or return None if invalid."""
+    value = record.get(id_field)
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
+def _index_unordered_exact_records(
+    exact_records: list[dict[str, Any]], id_field: str
+) -> dict[str, dict[str, Any]]:
+    """Build a unique ID index for unordered exact_records; reject missing or duplicate IDs."""
+    indexed: dict[str, dict[str, Any]] = {}
+    for expected in exact_records:
+        rec_id = _extract_id(expected, id_field)
+        if rec_id is None:
+            raise ValueError(
+                "Unordered exact_records requires a valid non-empty string or integer id_field "
+                "on every expected record."
+            )
+        if rec_id in indexed:
+            raise ValueError(
+                "Unordered exact_records must not contain duplicate expected identifiers."
+            )
+        indexed[rec_id] = expected
+    return indexed
 
 
 class _Strict(BaseModel):
@@ -38,7 +173,12 @@ class ExtractConfig(_Strict):
     trailing_size: bool = False
 
     @model_validator(mode="after")
-    def validate_adapter_options(self) -> "ExtractConfig":
+    def validate_adapter_options(self) -> Self:
+        prefixes = sorted([*self.prefix_tags, *self.ignore_prefixes])
+        if any(not key.strip() for key in prefixes) or any(
+            second.startswith(first) for first, second in zip(prefixes, prefixes[1:], strict=False)
+        ):
+            raise ValueError("Line prefixes must be nonempty and disjoint")
         if self.adapter == "text_lines":
             if self.path or self.flatten_children is not None:
                 raise ValueError("path and flatten_children apply only to JSON adapters")
@@ -57,12 +197,203 @@ class AssertionSpec(_Strict):
     unique_ids: bool = True
     ordered: bool = True
     required_fields: list[str] = Field(default_factory=list)
-    expected_ids: list[str] | None = None
-    expected_values: dict[str, Scalar] | None = None
-    exact_records: list[dict[str, Scalar]] | None = None
+    expected_ids: list[NonEmptyId] | None = None
+    expected_values: dict[str, JsonValue] | None = None
+    exact_records: list[dict[str, JsonValue]] | None = None
     manifest_key: str | None = Field(default=None, min_length=1)
     cross_page_unique: bool = False
-    expected_total_ids: list[str] | None = None
+    expected_total_ids: list[NonEmptyId] | None = None
+
+    @model_validator(mode="after")
+    def validate_assertions(self) -> Self:
+        if self.expected_values is not None:
+            _validate_json_value(self.expected_values)
+        if self.exact_records is not None:
+            _validate_json_value(self.exact_records)
+            if not self.ordered:
+                _index_unordered_exact_records(self.exact_records, self.id_field)
+        return self
+
+
+class ManifestEntry(_Strict):
+    """Strict schema for a single scenario-size entry inside fixture_manifest."""
+
+    expected_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
+    expected_ids: list[NonEmptyId] | None = None
+    exact_records: list[dict[str, JsonValue]] | None = None
+    expected_total_ids: list[NonEmptyId] | None = None
+
+    @model_validator(mode="after")
+    def validate_values(self) -> Self:
+        if self.exact_records is not None:
+            _validate_json_value(self.exact_records)
+        return self
+
+
+def validate_manifest_entry(raw_entry: Any, spec: AssertionSpec) -> ManifestEntry:
+    """Strictly validate a manifest entry against schema and scenario assertion rules."""
+    if not isinstance(raw_entry, dict):
+        raise InspectionError("config", "Invalid manifest entry; expected a JSON object.")
+    try:
+        if not raw_entry or any(value is None for value in raw_entry.values()):
+            raise ValueError("Selected manifest constraints cannot be empty or null")
+        entry = ManifestEntry.model_validate(raw_entry)
+        if not spec.ordered and entry.exact_records is not None:
+            _index_unordered_exact_records(entry.exact_records, spec.id_field)
+    except (ValidationError, ValueError):
+        raise InspectionError(
+            "config",
+            "Invalid fixture_manifest entry. Check expected types, keys, and unique identifiers.",
+        ) from None
+    return entry
+
+
+def compose_assertions(
+    spec: AssertionSpec, entry: dict[str, Any] | None, size: int | None
+) -> AssertionSpec:
+    """Compile the conjunction once per size. Never choose a winner on conflict."""
+
+    def conflict() -> None:
+        raise InspectionError("config", "Contradictory workload assertion requirements.")
+
+    if entry is not None:
+        fields = validate_manifest_entry(entry, spec).model_dump(exclude_unset=True)
+        for key, value in fields.items():
+            inline = getattr(spec, key)
+            if inline is not None and not _values_equal(inline, value):
+                conflict()
+        spec = spec.model_copy(update=fields)
+
+    ids, total, records = spec.expected_ids, spec.expected_total_ids, spec.exact_records
+    counts = {len(items) for items in (ids, total, records) if items is not None}
+    if spec.expected_count is not None:
+        counts.add(spec.expected_count)
+    if spec.count_equals_size and size is not None:
+        counts.add(size)
+    if len(counts) > 1:
+        conflict()
+    count = next(iter(counts), None)
+    unique = spec.unique_ids or spec.cross_page_unique or (records is not None and not spec.ordered)
+    expected = ids if ids is not None else total
+    if ids is not None and total is not None and Counter(ids) != Counter(total):
+        conflict()
+    if unique and expected is not None and len(set(expected)) != len(expected):
+        conflict()
+
+    common = spec.expected_values or {}
+    if count != 0:
+        if any(key in common and common[key] is None for key in spec.required_fields):
+            conflict()
+        if spec.id_field in common and (unique or expected is not None):
+            fixed_id = _extract_id(common, spec.id_field)
+            if fixed_id is None or (unique and count is not None and count > 1):
+                conflict()
+            if expected is not None and any(item != fixed_id for item in expected):
+                conflict()
+
+    known: list[str] = []
+    for index, record in enumerate(records or []):
+        if any(not _values_equal(record[k], common[k]) for k in record.keys() & common.keys()):
+            conflict()
+        if any(key in record and record[key] is None for key in spec.required_fields):
+            conflict()
+        if spec.id_field in record and (unique or expected is not None):
+            value = _extract_id(record, spec.id_field)
+            if value is None:
+                raise InspectionError("config", "Invalid required identifier in exact_records.")
+            known.append(value)
+            if ids is not None and spec.ordered and value != ids[index]:
+                conflict()
+    if unique and len(set(known)) != len(known):
+        conflict()
+    if expected is not None and Counter(known) - Counter(expected):
+        conflict()
+    return spec.model_copy(
+        update={"expected_count": count, "count_equals_size": False, "manifest_key": None}
+    )
+
+
+def validate_shared_projection(specs: list[AssertionSpec]) -> None:
+    """Check necessary conditions for one extracted list, after per-size composition."""
+    counts = {s.expected_count for s in specs if s.expected_count is not None}
+    if len(counts) > 1:
+        raise InspectionError("config", "Conflicting record counts for identical extractors.")
+    # Per-record predicates alone may all hold on an empty list.
+    count = next(iter(counts), 0)
+    if not count:
+        return
+
+    def conflict() -> None:
+        raise InspectionError("config", "Conflicting record constraints for identical extractors.")
+
+    required = {key for spec in specs for key in spec.required_fields}
+    constants: dict[str, Any] = {}
+    for spec in specs:
+        for key, value in (spec.expected_values or {}).items():
+            if not _values_equal(constants.setdefault(key, value), value):
+                conflict()
+
+    def merge_fields(merged: dict[str, Any], row: dict[str, Any]) -> None:
+        for key, value in row.items():
+            if not _values_equal(merged.setdefault(key, value), value):
+                conflict()
+
+    ordered_rows: dict[int, dict[str, Any]] = {}
+    for spec in specs:
+        if spec.ordered:
+            for index, row in enumerate(spec.exact_records or []):
+                merge_fields(ordered_rows.setdefault(index, {}), row)
+
+    # ID requirements constrain the same column only. An unordered list
+    # supplies a multiset, never positional information.
+    for field in {s.id_field for s in specs}:
+        group = [s for s in specs if s.id_field == field]
+        unique = any(
+            s.unique_ids or s.cross_page_unique or (not s.ordered and s.exact_records is not None)
+            for s in group
+        )
+        sequence: list[str] | None = None
+        total: list[str] | None = None
+        for spec in group:
+            for ids in (spec.expected_ids, spec.expected_total_ids):
+                if ids is not None:
+                    if total is not None and Counter(total) != Counter(ids):
+                        conflict()
+                    total = ids
+            if spec.ordered and spec.expected_ids is not None:
+                if sequence is not None and sequence != spec.expected_ids:
+                    conflict()
+                sequence = spec.expected_ids
+        # Apply the existing local contradiction rules to shared facts.
+        common = AssertionSpec(
+            id_field=field,
+            unique_ids=unique,
+            expected_count=count,
+            expected_values=constants,
+            required_fields=sorted(required),
+            expected_ids=sequence,
+            expected_total_ids=total,
+        )
+        compose_assertions(
+            common.model_copy(update={"exact_records": list(ordered_rows.values()) or None}),
+            None,
+            None,
+        )
+        keyed: dict[str, dict[str, Any]] = {}
+        for spec in group:
+            if not spec.ordered and spec.exact_records is not None:
+                for key, row in _index_unordered_exact_records(spec.exact_records, field).items():
+                    merge_fields(keyed.setdefault(key, {}), row)
+        if keyed:
+            for index, row in ordered_rows.items():
+                row_id = sequence[index] if sequence else _extract_id(row, field)
+                if row_id is not None:
+                    merge_fields(keyed.setdefault(row_id, {}), row)
+            compose_assertions(
+                common.model_copy(update={"exact_records": list(keyed.values()), "ordered": False}),
+                None,
+                None,
+            )
 
 
 @dataclass(frozen=True)
@@ -170,6 +501,7 @@ def extract_records(
                 object_pairs_hook=_unique_json_pairs,
                 parse_constant=_reject_json_constant,
             )
+            _validate_json_value(parsed)
         except (ValueError, RecursionError):
             return [], ["extract:invalid_json"]
         return _extract_json_records(parsed, config, missing_error="extract:missing_path")
@@ -219,46 +551,76 @@ def extract_records(
     return records, sorted(set(errors))
 
 
-def _record_matches_expected(actual: dict[str, Any], expected: dict[str, Scalar]) -> bool:
-    return all(field in actual and actual[field] == value for field, value in expected.items())
+def check_text_structured_json_equivalence(result: CallToolResult) -> list[str]:
+    """Opt-in check verifying that content[].text parses to the same JSON as structuredContent."""
+    if result.structured_content is None:
+        return ["channel:missing_structured_content"]
+    blocks = [item.text for item in result.content if item.type == "text"]
+    if not blocks:
+        return ["channel:missing_text_content"]
+    combined = "\n".join(blocks)
+    try:
+        parsed = json.loads(
+            combined,
+            object_pairs_hook=_unique_json_pairs,
+            parse_constant=_reject_json_constant,
+        )
+        _validate_json_value(parsed)
+    except (ValueError, RecursionError):
+        return ["channel:text_invalid_json"]
+    if not _values_equal(parsed, result.structured_content):
+        return ["channel:text_structured_divergence"]
+    return []
 
 
-def _extract_id(record: dict[str, Any], id_field: str) -> str | None:
-    value = record.get(id_field)
-    if isinstance(value, str) and value:
-        return value
-    if isinstance(value, int) and not isinstance(value, bool):
-        return str(value)
-    return None
+def _record_matches_expected(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
+    """Verify every expected field exists on actual and equals expected recursively with types."""
+    return all(
+        field in actual and _values_equal(actual[field], value) for field, value in expected.items()
+    )
 
 
 def _count_valid_records(
     records: list[dict[str, Any]],
     *,
     id_field: str,
+    unique_ids: bool,
+    ordered: bool,
     required_fields: list[str],
     expected_ids: list[str] | None,
-    expected_values: dict[str, Scalar] | None,
-    exact_by_id: dict[str, dict[str, Scalar]] | None,
+    expected_values: dict[str, Any] | None,
+    exact_records: list[dict[str, Any]] | None,
+    exact_by_id: dict[str, dict[str, Any]] | None,
 ) -> int:
     expected_id_set = set(expected_ids) if expected_ids is not None else None
+    require_id = unique_ids or expected_ids is not None or exact_by_id is not None
     seen: set[str] = set()
     valid = 0
-    for row in records:
+    for idx, row in enumerate(records):
         if any(field not in row or row[field] is None for field in required_fields):
             continue
         if expected_values is not None and not _record_matches_expected(row, expected_values):
             continue
-        rec_id = _extract_id(row, id_field)
-        if rec_id is None or rec_id in seen:
-            continue
-        if expected_id_set is not None and rec_id not in expected_id_set:
-            continue
+        rec_id: str | None = None
+        if require_id:
+            rec_id = _extract_id(row, id_field)
+            if rec_id is None:
+                continue
+            if unique_ids and rec_id in seen:
+                continue
+            if expected_id_set is not None and rec_id not in expected_id_set:
+                continue
         if exact_by_id is not None:
+            if rec_id is None:
+                continue
             expected_row = exact_by_id.get(rec_id)
             if expected_row is None or not _record_matches_expected(row, expected_row):
                 continue
-        seen.add(rec_id)
+        elif ordered and exact_records is not None:
+            if idx >= len(exact_records) or not _record_matches_expected(row, exact_records[idx]):
+                continue
+        if rec_id is not None:
+            seen.add(rec_id)
         valid += 1
     return valid
 
@@ -272,27 +634,16 @@ def evaluate_assertions(
     extract_errors: list[str] | None = None,
 ) -> AssertionOutcome:
     """Evaluate all configured declarative assertions against extracted records."""
+    if spec.count_equals_size and size is None:
+        raise InspectionError("config", "Missing size for count_equals_size.")
+    if manifest_entry is not None or spec.count_equals_size:
+        spec = compose_assertions(spec, manifest_entry, size)
     errors: list[str] = list(extract_errors or [])
-
-    expected_count = spec.expected_count
-    if expected_count is None and manifest_entry is not None:
-        raw_count = manifest_entry.get("expected_count")
-        if isinstance(raw_count, int) and not isinstance(raw_count, bool):
-            expected_count = raw_count
-    if expected_count is None and spec.count_equals_size and size is not None:
-        expected_count = size
-
-    expected_ids = spec.expected_ids
-    if expected_ids is None and manifest_entry is not None:
-        raw_ids = manifest_entry.get("expected_ids")
-        if isinstance(raw_ids, list) and all(isinstance(item, str) for item in raw_ids):
-            expected_ids = raw_ids
-
-    exact_records = spec.exact_records
-    if exact_records is None and manifest_entry is not None:
-        raw_exact = manifest_entry.get("exact_records")
-        if isinstance(raw_exact, list) and all(isinstance(item, dict) for item in raw_exact):
-            exact_records = raw_exact
+    expected_count, expected_ids, exact_records = (
+        spec.expected_count,
+        spec.expected_ids,
+        spec.exact_records,
+    )
 
     if expected_count is not None and len(records) != expected_count:
         errors.append("count")
@@ -306,8 +657,11 @@ def evaluate_assertions(
     ids = [_extract_id(row, spec.id_field) for row in records]
     non_null_ids = [item for item in ids if item is not None]
 
-    if spec.unique_ids and (len(non_null_ids) != len(set(non_null_ids))):
-        errors.append("duplicates")
+    if spec.unique_ids:
+        if any(item is None for item in ids):
+            errors.append("missing_ids")
+        if len(non_null_ids) != len(set(non_null_ids)):
+            errors.append("duplicates")
 
     if expected_ids is not None:
         if any(item is None for item in ids):
@@ -323,7 +677,7 @@ def evaluate_assertions(
     ):
         errors.append("expected_values")
 
-    exact_by_id: dict[str, dict[str, Scalar]] | None = None
+    exact_by_id: dict[str, dict[str, Any]] | None = None
     if exact_records is not None:
         if spec.ordered:
             if len(records) != len(exact_records) or any(
@@ -332,21 +686,25 @@ def evaluate_assertions(
             ):
                 errors.append("exact_records")
         else:
-            exact_by_id = {}
-            for expected in exact_records:
-                rec_id = _extract_id(expected, spec.id_field)
-                if rec_id is not None:
-                    exact_by_id[rec_id] = expected
+            try:
+                exact_by_id = _index_unordered_exact_records(exact_records, spec.id_field)
+            except ValueError:
+                raise InspectionError(
+                    "config",
+                    "Unordered exact_records requires valid unique identifiers on every "
+                    "expected record.",
+                ) from None
             actual_by_id: dict[str, dict[str, Any]] = {}
-            duplicate_actual = False
+            invalid_or_duplicate_actual = False
             for row in records:
                 rec_id = _extract_id(row, spec.id_field)
                 if rec_id is None or rec_id in actual_by_id:
-                    duplicate_actual = True
+                    invalid_or_duplicate_actual = True
                     continue
                 actual_by_id[rec_id] = row
             if (
-                duplicate_actual
+                invalid_or_duplicate_actual
+                or len(records) != len(exact_records)
                 or len(actual_by_id) != len(exact_by_id)
                 or any(
                     rec_id not in actual_by_id
@@ -364,9 +722,12 @@ def evaluate_assertions(
         else _count_valid_records(
             records,
             id_field=spec.id_field,
+            unique_ids=spec.unique_ids,
+            ordered=spec.ordered,
             required_fields=spec.required_fields,
             expected_ids=expected_ids,
             expected_values=spec.expected_values,
+            exact_records=exact_records,
             exact_by_id=exact_by_id,
         )
     )
@@ -384,7 +745,14 @@ def evaluate_cross_page(
     *,
     manifest_entry: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Validate cross-page uniqueness and union completeness across paginated calls."""
+    """Validate cross-page uniqueness and union completeness across calls."""
+    if manifest_entry is not None:
+        spec = compose_assertions(spec, manifest_entry, None)
+    expected_total = spec.expected_total_ids
+
+    if not spec.cross_page_unique and expected_total is None:
+        return []
+
     errors: list[str] = []
     all_ids: list[str] = []
     missing_id = False
@@ -398,11 +766,6 @@ def evaluate_cross_page(
     if spec.cross_page_unique and (missing_id or len(all_ids) != len(set(all_ids))):
         errors.append("cross_page_duplicates")
 
-    expected_total = spec.expected_total_ids
-    if expected_total is None and manifest_entry is not None:
-        raw_total = manifest_entry.get("expected_total_ids")
-        if isinstance(raw_total, list) and all(isinstance(item, str) for item in raw_total):
-            expected_total = raw_total
     if expected_total is not None:
         if missing_id or Counter(all_ids) != Counter(expected_total):
             errors.append("cross_page_completeness")

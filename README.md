@@ -10,14 +10,16 @@ MCPBudget is an open-source CLI and regression testing framework for Model Conte
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/jaguar41k/mcpbudget/blob/main/LICENSE)
 
 ```sh
-pip install mcpbudget-cli
+pip install "mcpbudget-cli>=0.1.1"
 ```
 
-*(Installs the `mcpbudget` CLI and Python package; requires Python 3.11+. You can also try it without installing via `uvx --from mcpbudget-cli mcpbudget --version`. Note: `mcpbudget-cli` is unrelated to the `mcp-budget` package on PyPI.)*
+*(Installs the `mcpbudget` CLI and Python package; requires Python 3.11+. You can also try it without installing via `uvx --from mcpbudget-cli==0.1.1 mcpbudget --version`. Note: `mcpbudget-cli` is unrelated to the `mcp-budget` package on PyPI.)*
 
-[Quickstart](https://github.com/jaguar41k/mcpbudget#quickstart) · [Why Correctness Matters](https://github.com/jaguar41k/mcpbudget#why-correctness-aware-testing-matters) · [Real Benchmark](https://github.com/jaguar41k/mcpbudget#real-benchmark-results) · [CI Integration](https://github.com/jaguar41k/mcpbudget#ci-integration) · [Security](https://github.com/jaguar41k/mcpbudget#security-boundaries--limitations) · [User Guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md) · [Contributing](https://github.com/jaguar41k/mcpbudget/blob/main/CONTRIBUTING.md)
+[Quickstart](https://github.com/jaguar41k/mcpbudget#quickstart) · [Why Correctness Matters](https://github.com/jaguar41k/mcpbudget#why-correctness-aware-testing-matters) · [Real Benchmark](https://github.com/jaguar41k/mcpbudget#real-benchmark-results) · [CI Integration](https://github.com/jaguar41k/mcpbudget#ci-integration) · [Security](https://github.com/jaguar41k/mcpbudget#security-boundaries--limitations) · [Migration (0.1.0 → 0.1.1)](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-migration.md) · [User Guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md) · [Contributing](https://github.com/jaguar41k/mcpbudget/blob/main/CONTRIBUTING.md)
 
-> **Verified benchmark highlight:** On the official MCP Reference Filesystem Server (`v2.4.3`, 500-file fixture), a **local experimental** compact-JSON edit to `directory_tree` reduced estimated serialized responses from **27,027 to 14,026 tokens (-48.10%; -45.44% raw text)** while passing all 35/35 configured correctness assertions—and upstream's official `--read-only` flag cut catalog tokens from **4,343 to 2,713 (-37.53%)** with zero change to read responses. *(MCPBudget measures and verifies regressions; it does not automatically rewrite server traffic.)*
+> **Workload correctness warning for `0.1.0`:** Authentic `0.1.0` workload artifacts (`benchmark_version = 1`) can contain false `PASS` flags even with unchanged inputs. Upgrade to `0.1.1`, regenerate both baseline and current measurements, and invalidate CI caches. See the [migration guide and negative control](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-migration.md).
+
+> **Benchmark highlight:** On the official MCP Reference Filesystem Server (`v2.4.3`, 500-file fixture), a **local experimental** compact-JSON edit to `directory_tree` reduced estimated serialized responses from **27,027 to 14,026 tokens (-48.10%; -45.44% raw text)** while upstream's official `--read-only` flag cut catalog tokens from **4,343 to 2,713 (-37.53%)** with zero change to read responses. *(MCPBudget measures and verifies regressions; it does not automatically rewrite server traffic.)*
 
 ## See it in action
 
@@ -47,7 +49,7 @@ Limit Revision  Rows   Bytes  Tokens   Change  Per row  Check
 `mcpbudget-cli` bundles the local synthetic search fixture, so you can reproduce the output above in an empty directory in under 60 seconds:
 
 ```sh
-pip install mcpbudget-cli
+pip install "mcpbudget-cli>=0.1.1"
 
 cat <<'EOF' > workload.toml
 version = 1
@@ -89,7 +91,7 @@ mcpbudget snapshot -c mcpbudget.toml -o baseline.json
 mcpbudget check -c mcpbudget.toml --baseline baseline.json --json
 ```
 
-To test parameterized response scaling with declarative correctness assertions against your own server, use `mcpbudget workload run|diff|check` (see the [User Guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md#4-toml-configuration)).
+To test parameterized response scaling with declarative correctness assertions against your own server, use `mcpbudget workload run|diff|check` (see the [User Guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md#4-toml-configuration) and [Workload Format 2 Contract](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-contract.md)).
 
 ## Why correctness-aware testing matters
 
@@ -102,24 +104,29 @@ MCPBudget enforces both **token budgets** and **non-executable declarative asser
 
 ## Real benchmark results
 
-We benchmarked pinned upstream releases of the official MCP Reference Filesystem Server (`@modelcontextprotocol/server-filesystem` `2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) alongside a **clearly labeled local experimental modification** (`experimental-2.4.3-compact-tree`, `synthetic = true`) in hardened `--network=none`, `--read-only`, non-root Docker containers across deterministic synthetic fixtures (`1–500` files, short & 52-char names, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions).
+We measured pinned upstream releases of the official MCP Reference Filesystem Server (`@modelcontextprotocol/server-filesystem` `2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) alongside a **clearly labeled local experimental modification** (`experimental-2.4.3-compact-tree`, `synthetic = true`) in hardened `--network=none`, `--read-only`, non-root Docker containers across deterministic synthetic fixtures (`1–500` files, short & 52-char names, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions = 175 measured trials per revision). The original `v0.1.0` runner reported 35/35 successful cells with stable byte/token metrics; those historical format 1 flags alone cannot establish format 2 correctness (historical `v0.1.0` artifacts recorded metric stability, whereas `v0.1.1+` additionally verifies canonical serialized response-content digest stability in memory and re-verified identical byte, token, and record metrics across all 140 cells / 700 measured trials).
 
 ![MCPBudget Filesystem Server Benchmark](https://raw.githubusercontent.com/jaguar41k/mcpbudget/main/benchmarks/filesystem/chart.svg)
 
-| Comparison (`Baseline -> Candidate`, `o200k_base` estimated serialized tokens) | Baseline | Candidate | Delta | Assertions |
+| Comparison (`Baseline -> Candidate`, `o200k_base` estimated serialized tokens) | Baseline | Candidate | Delta | Configured checks |
 | --- | ---: | ---: | ---: | --- |
-| **Local experimental compact JSON (`synthetic = true`, NOT upstream)** — `directory_tree@500` full `CallToolResult` | 27,027 | **14,026** | **-48.10%** (-13,001) | 35/35 pass |
-| **Local experimental compact JSON (`synthetic = true`)** — `directory_tree@500` `structuredContent` view | 13,506 | 7,005 | -48.13% (-6,501) | 35/35 pass |
-| **Local experimental compact JSON (`synthetic = true`)** — `directory_tree@500` raw `content[].text` view | 11,002 | 6,003 | **-45.44%** (-4,999) | 35/35 pass |
-| **Official upstream `--read-only` mode** (`2.4.3` default -> `2.4.3 --read-only`, 16 -> 10 tools; 0% read-response change) | 4,343 | **2,713** | **-37.53%** (-1,630) | 35/35 pass |
-| **Official upstream cross-revision catalog** (`2026.8.31` -> `2.4.3`, 14 -> 16 tools; +0 raw text tokens on reads) | 2,841 | 4,343 | +52.87% (+1,502) | 35/35 pass |
-| **Equivalent flat 500-file listing** (`directory_tree` -> `list_directory`, upstream `2.4.3` full `CallToolResult`) | 27,027 | 9,021 | -66.62% (`3.00×` smaller) | 35/35 pass |
+| **Local experimental compact JSON (`synthetic = true`, NOT upstream)** — `directory_tree@500` full `CallToolResult` | 27,027 | **14,026** | **-48.10%** (-13,001) | 35/35 cells |
+| **Local experimental compact JSON (`synthetic = true`)** — `directory_tree@500` `structuredContent` view | 13,506 | 7,005 | -48.13% (-6,501) | 35/35 cells |
+| **Local experimental compact JSON (`synthetic = true`)** — `directory_tree@500` raw `content[].text` view | 11,002 | 6,003 | **-45.44%** (-4,999) | 35/35 cells |
+| **Official upstream `--read-only` mode** (`2.4.3` default -> `2.4.3 --read-only`, 16 -> 10 tools; 0% read-response change) | 4,343 | **2,713** | **-37.53%** (-1,630) | 35/35 cells |
+| **Official upstream cross-revision catalog** (`2026.8.31` -> `2.4.3`, 14 -> 16 tools; +0 raw text tokens on reads) | 2,841 | 4,343 | +52.87% (+1,502) | 35/35 cells |
+| **Equivalent flat 500-file listing** (`directory_tree` -> `list_directory`, upstream `2.4.3` full `CallToolResult`) | 27,027 | 9,021 | -66.62% (`3.00×` smaller) | 35/35 cells |
 
 **Required methodological distinctions:**
 * **Local experiment vs. upstream:** `experimental-2.4.3-compact-tree` is a local 1-line edit to upstream `2.4.3` (`JSON.stringify(treeData, null, 2)` -> `JSON.stringify(treeData)`), labeled `synthetic = true`. It is **not** an upstream release and **not** an automatic optimization performed by MCPBudget.
-* **Client forwarding views:** Upstream returns full output in both `content[0].text` and `structuredContent.content`. Different AI hosts forward different subsets, so MCPBudget reports `response_tokens`, `text_tokens`, and `structured_tokens` separately.
-* **Estimated serialized tokens != provider billing:** Counts are deterministic local `tiktoken` estimates over canonical JSON, not provider billing usage or guaranteed cost savings.
-* **Configured assertions != general semantic equivalence:** Passing assertions verifies only the declared fixture contract.
+* **Representation & assertion boundaries:** Distinguish four separate quantities:
+  1. *Measured response representation:* canonical compact SDK `CallToolResult` without `_meta` (`response_tokens`), alongside separate `text_tokens` (`content[].text`) and `structured_tokens` (`structuredContent`).
+  2. *Representation checked by assertions:* only the channel targeted by `[scenarios.extract]` (plus any explicit `[[scenarios.checks]]` or opt-in `require_text_structured_equivalence = true`).
+  3. *Unchecked representations:* any field or channel not targeted by configured assertions (for example, `structuredContent` is unchecked when using `text_lines` or `text_json` unless explicitly checked).
+  4. *Actual model input:* unknown without host-level evidence; hosts differ in whether they forward text, structured content, or custom wrappers.
+* **Estimated serialized tokens != provider billing:** Counts are deterministic local `tiktoken` estimates over canonical JSON, not provider billing usage or guaranteed cost savings. Workload budgets evaluate the nearest-rank median (`response_tokens_median`), not worst-case trials, and evaluate `max_tokens_per_useful_result` on unrounded rational ratios.
+* **Configured assertions != general semantic equivalence:** Passing assertions establishes only that the configured counts, identifiers, types, file sizes, and parent-child relationships held on the tested fixture.
+* **Privacy of workload JSON artifacts:** Workload JSON artifacts store configured `canonical_arguments` for contract verification even though raw server responses are omitted; use synthetic, non-sensitive arguments only.
 
 Full provenance, raw JSON/CSV artifacts, methodology, and one-command Docker reproduction (`./benchmarks/filesystem/reproduce.sh`) live in [benchmarks/filesystem/](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md).
 
@@ -152,7 +159,8 @@ Exit codes: **`0`** pass · **`1`** correctness or token budget regression · **
 
 ## Documentation & contributing
 
+* **[Workload Migration Guide (0.1.0 → 0.1.1)](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-migration.md)** & **[Workload Format 2 Contract](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-contract.md)** — mandatory regeneration, cache invalidation, and negative controls
 * **[User Guide & CLI Reference](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md)** — installation, CLI flags, TOML schemas, declarative assertions, baselines, and troubleshooting
 * **[Filesystem Benchmark](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md)** & **[Methodology](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/methodology.md)** — full data and Docker reproduction
 * **[Contributing Guide](https://github.com/jaguar41k/mcpbudget/blob/main/CONTRIBUTING.md)** — local setup, contribution standards, and good places to start
-* **[Architecture](https://github.com/jaguar41k/mcpbudget/blob/main/docs/architecture.md)** · **[Security Policy](https://github.com/jaguar41k/mcpbudget/blob/main/SECURITY.md)** · **[Security Audit](https://github.com/jaguar41k/mcpbudget/blob/main/docs/security-audit.md)** · **[Roadmap](https://github.com/jaguar41k/mcpbudget/blob/main/ROADMAP.md)** · **[Changelog](https://github.com/jaguar41k/mcpbudget/blob/main/CHANGELOG.md)** · **[MIT License](https://github.com/jaguar41k/mcpbudget/blob/main/LICENSE)**
+* **[Architecture](https://github.com/jaguar41k/mcpbudget/blob/main/docs/architecture.md)** · **[Security Policy](https://github.com/jaguar41k/mcpbudget/blob/main/SECURITY.md)** · **[Security Audit](https://github.com/jaguar41k/mcpbudget/blob/main/docs/security-audit.md)** · **[Roadmap](https://github.com/jaguar41k/mcpbudget/blob/main/ROADMAP.md)** · **[Changelog](https://github.com/jaguar41k/mcpbudget/blob/main/CHANGELOG.md)** · **[Project Status](https://github.com/jaguar41k/mcpbudget/blob/main/PROJECT_STATUS.md)** · **[MIT License](https://github.com/jaguar41k/mcpbudget/blob/main/LICENSE)**

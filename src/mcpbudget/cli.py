@@ -16,6 +16,7 @@ from rich.table import Table
 from rich.text import Text
 
 from . import package_version, suite, workload
+from ._io import check_distinct_paths
 from .config import Config, load_config
 from .inspection import measure
 from .models import InspectionError, Report
@@ -152,13 +153,7 @@ def snapshot(
 ) -> None:
     """Save discovery measurements and hashes. No tool calls or policy checks."""
     with _operation(as_json):
-        try:
-            if output.resolve() == config.resolve():
-                raise InspectionError("config", "Use different configuration and output paths.")
-        except (OSError, RuntimeError):
-            raise InspectionError(
-                "config", "Cannot resolve configuration or output path."
-            ) from None
+        check_distinct_paths(output, [config], "snapshot")
         result = _capture(load_config(config), include_definitions)
         write_snapshot(output, result)
         if as_json:
@@ -280,13 +275,7 @@ def benchmark(
     """Run the synthetic search prototype. Exit 0 on pass, 1 on regression, 2 on errors."""
     with _operation(as_json):
         if csv_output is not None:
-            try:
-                if csv_output.resolve() == config.resolve():
-                    raise InspectionError("config", "Use different configuration and CSV paths.")
-            except (OSError, RuntimeError):
-                raise InspectionError(
-                    "config", "Cannot resolve configuration or CSV path."
-                ) from None
+            check_distinct_paths(csv_output, [config], "CSV")
         result = workload.run(config, allow_calls=allow_calls, revision=revision)
         if csv_output is not None:
             workload.write_csv(csv_output, result)
@@ -299,15 +288,7 @@ def benchmark(
 
 
 def _check_distinct_paths(target: Path, protected: list[Path], label: str) -> None:
-    try:
-        resolved_target = target.resolve()
-        for existing in protected:
-            if resolved_target == existing.resolve():
-                raise InspectionError("config", f"Output {label} path must not overwrite inputs.")
-    except InspectionError:
-        raise
-    except (OSError, RuntimeError):
-        raise InspectionError("config", f"Cannot resolve {label} path.") from None
+    check_distinct_paths(target, protected, label)
 
 
 @workload_app.command("run")
@@ -319,7 +300,13 @@ def workload_run(
     ] = False,
     output: Annotated[
         Path | None,
-        typer.Option("--output", "-o", help="Save versioned workload JSON atomically."),
+        typer.Option(
+            "--output",
+            "-o",
+            help=(
+                "Save versioned workload JSON atomically (includes configured canonical_arguments)."
+            ),
+        ),
     ] = None,
     csv_output: Annotated[
         Path | None,
@@ -333,13 +320,27 @@ def workload_run(
 ) -> None:
     """Execute configured scenarios on an explicit MCP server. Exit 0 pass, 1 fail, 2 error."""
     with _operation(as_json):
+        if not allow_calls:
+            raise InspectionError(
+                "config", "Active workload execution requires explicit --allow-calls."
+            )
         if output is not None:
             _check_distinct_paths(output, [config], "JSON")
         if csv_output is not None:
             _check_distinct_paths(
                 csv_output, [config] + ([output] if output is not None else []), "CSV"
             )
-        report = suite.run_suite(config, allow_calls=allow_calls, omit_timing=omit_timing)
+        settings, manifest, fingerprint = suite.load_suite_config(config)
+        protected = suite.suite_input_paths(config, settings)
+        if output is not None:
+            _check_distinct_paths(output, protected, "JSON")
+        if csv_output is not None:
+            _check_distinct_paths(
+                csv_output, protected + ([output] if output is not None else []), "CSV"
+            )
+        report = suite.measure_suite(
+            settings, manifest, fingerprint, allow_calls=allow_calls, omit_timing=omit_timing
+        )
         if output is not None:
             suite.write_workload_baseline(output, report, omit_timing=omit_timing)
         if csv_output is not None:
@@ -385,7 +386,12 @@ def workload_check(
     ] = False,
     output: Annotated[
         Path | None,
-        typer.Option("--output", "-o", help="Save the measured current run JSON atomically."),
+        typer.Option(
+            "--output",
+            "-o",
+            help="Save the measured current run JSON atomically "
+            "(includes configured canonical_arguments).",
+        ),
     ] = None,
     csv_output: Annotated[
         Path | None,
@@ -412,44 +418,44 @@ def workload_check(
                 csv_output, protected + ([output] if output is not None else []), "CSV"
             )
 
-        settings, _, fingerprint = suite.load_suite_config(config)
-        before = suite.read_workload_baseline(baseline)
-        if (
-            before.server_id != settings.server_id
-            or before.fixture_id != settings.workload.fixture_id
-            or before.fixture_fingerprint != fingerprint
-            or before.transport != settings.server.transport
-            or before.encoding != resolve_encoding(settings.tokenizer)
-        ):
-            raise InspectionError(
-                "incompatible",
-                "Match server_id, fixture_id, fixture_fingerprint, transport, and encoding "
-                "to the workload baseline.",
+        settings, manifest, fingerprint = suite.load_suite_config(config)
+        protected = (
+            suite.suite_input_paths(config, settings)
+            + [baseline]
+            + ([current] if current is not None else [])
+        )
+        if output is not None:
+            _check_distinct_paths(output, protected, "JSON")
+        if csv_output is not None:
+            _check_distinct_paths(
+                csv_output, protected + ([output] if output is not None else []), "CSV"
             )
+
+        plan = suite.build_workload_plan(settings, manifest, fingerprint)
+        before = suite.read_workload_baseline(baseline)
+        suite.ensure_artifact_matches_plan(before, plan, label="baseline")
+
+        measured_payload: dict[str, object] | None = None
         if current is not None:
             after = suite.read_workload_baseline(current)
-            if output is not None or csv_output is not None:
-                after_dict = after.model_dump()
-                if output is not None:
-                    suite.write_workload_baseline(output, after_dict, omit_timing=omit_timing)
-                if csv_output is not None:
-                    suite.write_suite_csv(csv_output, after_dict)
+            measured_payload = after.to_payload(omit_timing=omit_timing)
         else:
-            measured = suite.run_suite(config, allow_calls=True, omit_timing=omit_timing)
-            if output is not None:
-                suite.write_workload_baseline(output, measured, omit_timing=omit_timing)
-            if csv_output is not None:
-                suite.write_suite_csv(csv_output, measured)
+            measured = suite.measure_suite(
+                settings, manifest, fingerprint, allow_calls=allow_calls, omit_timing=omit_timing
+            )
             after = suite.WorkloadBaseline.model_validate(measured)
+            measured_payload = measured
 
-        per_scenario = {sc.name: sc.budgets for sc in settings.scenarios if sc.budgets is not None}
         comparison = suite.compare_workloads(
             before,
             after,
-            default_budget=settings.budgets,
-            scenario_budgets=per_scenario,
             enforce_budgets=True,
+            plan=plan,
         )
+        if output is not None and measured_payload is not None:
+            suite.write_workload_baseline(output, measured_payload, omit_timing=omit_timing)
+        if csv_output is not None and measured_payload is not None:
+            suite.write_suite_csv(csv_output, measured_payload)
         if as_json:
             _json(comparison)
         else:
