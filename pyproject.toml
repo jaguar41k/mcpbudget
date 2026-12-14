@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "mcpbudget-cli"
-version = "0.1.0"
+version = "0.1.1"
 description = "Reproducible, correctness-aware context consumption regression testing for MCP servers"
 readme = "README.md"
 requires-python = ">=3.11"

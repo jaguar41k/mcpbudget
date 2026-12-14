@@ -79,7 +79,7 @@ Exit codes: `0` pass, `1` correctness or budget regression, `2` configuration, c
 
 ### 1. Real-world isolated benchmark: MCP Reference Filesystem Server
 
-We measured pinned upstream releases of `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) plus a clearly labeled local experimental modification (`experimental-2.4.3-compact-tree`, `synthetic = true`) inside hardened `--network=none`, `--read-only`, non-root Docker containers on deterministic read-only synthetic fixtures (`1–500` files, short & 52-char filenames, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions = 175 trials per revision). All 35/35 cells passed all configured assertions and were 100% deterministic across trials.
+We measured pinned upstream releases of `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) plus a clearly labeled local experimental modification (`experimental-2.4.3-compact-tree`, `synthetic = true`) inside hardened `--network=none`, `--read-only`, non-root Docker containers on deterministic read-only synthetic fixtures (`1–500` files, short & 52-char filenames, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions = 175 measured trials per revision). All 35/35 cells passed all configured assertions with identical byte/token metrics across trials (historical `v0.1.0` artifacts recorded metric stability; `v0.1.1+` additionally verifies canonical serialized response-content digest stability in memory).
 
 Full data, provenance, methodology, and one-command Docker reproduction (`./benchmarks/filesystem/reproduce.sh`) live in [benchmarks/filesystem/](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md).
 
@@ -94,9 +94,14 @@ Full data, provenance, methodology, and one-command Docker reproduction (`./benc
 
 **Important distinctions:**
 * **Upstream vs. experimental:** `2026.8.31`, `2.4.3`, and `2.4.3 --read-only` are unmodified upstream releases (`synthetic = false`). `experimental-2.4.3-compact-tree` is a local 1-line indentation change (`JSON.stringify(treeData, null, 2)` -> `JSON.stringify(treeData)`), labeled `synthetic = true` and never attributed to upstream maintainers.
-* **Client forwarding views:** Upstream returns the full listing in both `content[0].text` and `structuredContent.content`. Not every AI client forwards the complete serialized `CallToolResult` to an LLM; MCPBudget measures and reports all three views (`response_tokens`, `text_tokens`, `structured_tokens`) separately.
-* **Estimated tokens vs. provider usage:** Token counts are local `tiktoken` estimates over canonical compact JSON, not provider billing usage or guaranteed cost savings.
+* **Representation & assertion boundaries:** Distinguish four separate quantities:
+  1. *Measured response representation:* canonical compact SDK `CallToolResult` without `_meta` (`response_tokens`), alongside separate `text_tokens` (`content[].text`) and `structured_tokens` (`structuredContent`).
+  2. *Representation checked by assertions:* only the channel targeted by `[scenarios.extract]` (plus any explicit `[[scenarios.checks]]` or opt-in `require_text_structured_equivalence = true`).
+  3. *Unchecked representations:* any field or channel not targeted by configured assertions (for example, `structuredContent` is unchecked when using `text_lines` or `text_json` unless explicitly checked).
+  4. *Actual model input:* unknown without host-level evidence; hosts differ in whether they forward text, structured content, or custom wrappers.
+* **Estimated tokens vs. provider usage:** Token counts are local `tiktoken` estimates over canonical compact JSON, not provider billing usage or guaranteed cost savings. Workload budgets evaluate the nearest-rank median (`response_tokens_median`), not worst-case trials, and evaluate `max_tokens_per_useful_result` on unrounded rational ratios.
 * **Configured assertions != general semantic equivalence:** Passing assertions establishes only that the configured counts, identifiers, types, file sizes, and parent-child relationships held on the tested fixture.
+* **Privacy of workload JSON artifacts:** Workload JSON artifacts store configured `canonical_arguments` for contract verification even though raw server responses are omitted; use synthetic, non-sensitive arguments only.
 
 ### 2. Synthetic regression experiment (`examples/workload.toml`)
 

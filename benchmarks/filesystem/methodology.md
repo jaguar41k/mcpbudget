@@ -9,7 +9,12 @@
   * Because BPE token boundaries change across JSON delimiters and string escaping (`\n`, `\"`), `text_tokens + structured_tokens` does not equal `response_tokens`.
 * **Client forwarding caveat (dual representation):** `@modelcontextprotocol/server-filesystem` (`2026.8.31` and `2.4.3`) populates **both** `content[0].text` and `structuredContent: { content }` with the same formatted listing. **Not every AI client forwards the complete serialized `CallToolResult` to an LLM**—some clients forward only `content[].text`, some prefer `structuredContent`, and some serialize the full result object. MCPBudget reports all three quantities independently so teams can evaluate the view matching their client.
 * **Estimated tokens vs. provider billing:** All token metrics are deterministic local `tiktoken` serialization estimates, **never** provider-reported billing usage, prompt framing totals, or guaranteed cost savings.
-* **Tokens per useful result (`tokens_per_useful_result`):** `round(response_tokens / valid_record_count, 2)` **only** when every configured correctness assertion passes across all measured trials; `null` otherwise.
+* **Tokens per useful result (`tokens_per_useful_result`):** `round(response_tokens / valid_record_count, 2)` for display **only** when every configured correctness assertion passes across all measured trials; `null` otherwise. Budget checks (`max_tokens_per_useful_result`) compare the exact unrounded rational ratio `Fraction(response_tokens, valid_record_count)`.
+* **Measured vs. checked vs. unchecked vs. model-input representations:**
+  1. *Measured:* `response_tokens` (canonical SDK `CallToolResult` without `_meta`), `text_tokens` (`content[].text`), and `structured_tokens` (`structuredContent`).
+  2. *Checked by assertions:* only the channel configured in `[scenarios.extract]` (`text_lines` for `list_directory*`, `text_json` for `directory_tree`).
+  3. *Unchecked:* `structuredContent` and summary footers (`Total:`, `Combined size:`) are not asserted in this `filesystem-v1` contract.
+  4. *Actual model input:* unknown without host-level evidence.
 * **Tool catalog (`catalog.total_schema_tokens`):** Canonical compact UTF-8 JSON array of all SDK-visible tools returned by `tools/list` (`sdk-tool-array-v1`), plus individual counts for each allowlisted tool.
 
 ## 2. Provenance & separation of upstream vs. experimental runs
@@ -50,8 +55,10 @@ Between `2026.8.31` (protocol `2025-11-25`) and `2.4.3` (protocol `2026-07-28`),
 
 ## 6. Timing & statistical limitations
 
-* Clock: `time.perf_counter_ns()` (monotonic), separating `startup_ms` (container + Node + handshake), `discovery_ms` (`tools/list`), `round_trip_ms` (client serialization + Docker stdio IPC + server work + SDK decoding—**not pure server processing time**), and local `tokenization_ms`.
-* Trials: `warmup_runs = 1`, `repetitions = 5` per cell.
+* Clock: `time.perf_counter_ns()` (monotonic), separating `startup_ms` (container + Node + handshake), `discovery_ms` (`tools/list`), `round_trip_ms` (client serialization + Docker stdio IPC + server work + SDK decoding—**not pure server processing time**), and local `tokenization_ms` (which includes canonical JSON serialization, extraction, and assertion evaluation, not BPE alone).
+* Trials: `warmup_runs = 1`, `repetitions = 5` per cell. Budgets evaluate the nearest-rank median (`response_tokens_median`), not worst-case trials (`response_tokens_max`).
+* Stability: historical `v0.1.0` JSON artifacts recorded metric stability (identical bytes, tokens, and pass status across trials). Starting in `v0.1.1`, `deterministic_across_trials` requires both metric stability (`size_stable_across_trials`) and identical in-memory SHA-256 digests of canonical serialized responses across trials (`content_stable_across_trials`).
+* Transitive npm dependency note: `Dockerfile.upstream` pins the top-level package version (`@modelcontextprotocol/server-filesystem@2.4.3`), and npm integrity digests were recorded at benchmark time; transitive npm dependencies are not lockfile-pinned inside the image build unless a lockfile or prebuilt image digest is pinned.
 * Percentiles: nearest-rank (`rank = ceil(p / 100 * n)`). With `n = 5`, `p50` is the 3rd sample and `p95` equals `max`; these are descriptive diagnostics, not statistically robust tail estimates.
 * Deterministic measurements (`scenarios`, `catalog`) are isolated from volatile `timing` metadata (`diff` and `check` ignore `timing`).
 * Post-decode SDK buffering (`mcp 2.3.0`): `max_response_bytes` (`2 MiB`) executes after single-message SDK decoding. Docker cgroup flags (`--memory=256m --memory-swap=256m --cpus=1 --pids-limit=64`) bound the external Filesystem Server container's own resources, not the host MCPBudget client process; bounding pre-decode memory exhaustion in the MCPBudget client process for untrusted servers additionally requires OS/container memory limits on the MCPBudget process itself.

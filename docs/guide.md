@@ -1,6 +1,6 @@
 # MCPBudget User Guide & Reference
 
-Complete documentation for installing, configuring, running, and troubleshooting MCPBudget `0.1.0`.
+Complete documentation for installing, configuring, running, and troubleshooting MCPBudget `0.1.1`.
 
 ## 1. Installation
 
@@ -182,17 +182,32 @@ MCPBudget never evaluates Python expressions, shell strings, or arbitrary user r
 Assertion fields under `[scenarios.assert]`:
 * `count_equals_size`, `expected_count`: exact record count (`"count"`).
 * `required_fields`: non-null presence on every record (`"missing_fields"`).
-* `id_field`, `unique_ids`: duplicate detection (`"duplicates"`).
+* `id_field`, `unique_ids`: duplicate detection (`"duplicates"`) and missing-identifier detection (`"missing_ids"`).
 * `expected_ids`, `ordered`: exact sequence when `ordered = true` (`"ids_or_order"`) or exact multiset when `ordered = false` (`"missing_or_extra_ids"`).
-* `expected_values`: constant field values across all records (`"expected_values"`).
-* `exact_records`: per-record exact field matching, ordered or keyed by `id_field` (`"exact_records"`).
-* `manifest_key`: resolves `manifest["scenarios"][manifest_key][str(size)]` for `expected_count`, `expected_ids`, `exact_records`, and `expected_total_ids`.
-* `cross_page_unique`, `expected_total_ids`: validates zero duplicate IDs across pages (`"cross_page_duplicates"`) and full union completeness (`"cross_page_completeness"`).
+* `expected_values`: recursive, strictly type-aware constant field values across all records (`"expected_values"`). Supports scalars, nested arrays, and nested objects.
+* `exact_records`: per-record recursive, strictly type-aware field matching, ordered or keyed by `id_field` (`"exact_records"`). When `ordered = false`, every expected record must provide a valid unique identifier (missing or duplicate expected IDs fail configuration validation with exit `2`).
+* `manifest_key`: resolves and strictly validates `manifest["scenarios"][manifest_key][str(size)]` for `expected_count`, `expected_ids`, `exact_records`, and `expected_total_ids` before execution.
+* `cross_page_unique`, `expected_total_ids`: validates zero duplicate IDs across calls (`"cross_page_duplicates"`) and full union completeness (`"cross_page_completeness"`). `expected_total_ids` is always enforced when configured (including on single-call workloads without `cross_page_unique`).
+* Optional secondary checks (`[[scenarios.checks]]`) evaluate additional `extract` + `assert` contracts on the same tool response (e.g., validating both `entities` and `relations` on a graph response).
+* Optional `require_text_structured_equivalence = true` (default `false`) opts into verifying that `content[].text` parses as strict JSON equal to `structuredContent`; it is never forced universally so tools with intentionally distinct text summaries and structured payloads remain supported.
+
+**Numeric and identifier comparison semantics:**
+* Field comparisons are strictly type-aware and recursive: `bool`, `int`, `float`, `str`, `null`, `list`, and `dict` are distinct types (`true != 1`, `false != 0`, `1 != 1.0`, `-0.0 != 0.0`).
+* Record identifiers extracted via `id_field` accept non-empty strings (compared by exact Unicode code points with no implicit NFC/NFD normalization or trimming) and exact integers (excluding `bool` and `float`), which canonicalize to base-10 strings for ID matching and uniqueness checks (`1` and `"1"` collide under `unique_ids = true`). Field values in `exact_records` and `expected_values` remain strictly type-aware without integer-to-string coercion.
+
+**Measured vs. checked vs. unchecked vs. actual model input:**
+1. *Measured response representation:* canonical compact SDK `CallToolResult` without `_meta` (`response_tokens`), plus separate `text_tokens` and `structured_tokens`.
+2. *Checked representation:* only the channel targeted by `[scenarios.extract]` (plus any configured `[[scenarios.checks]]` or opt-in `require_text_structured_equivalence = true`).
+3. *Unchecked representations:* any fields or channels not explicitly targeted by assertions.
+4. *Actual model input:* unknown without host-level evidence.
 
 ## 6. Baselines & compatibility validation
 
 * **Catalog snapshots (`snapshot_version = 1`):** Compare compatible snapshots on `server_id`, `fixture_id`, `protocol_version`, `transport`, `tokenizer`, `encoding`, `serialization`, `measurement`, `sdk_version`, and differing non-null `server_name`. Equal-token schema edits are detected via per-tool `sha256` digests (`status = "changed"`).
-* **Workload baselines (`benchmark_version = 1`):** Validate compatibility across `benchmark_version`, `server_id`, `fixture_id`, `fixture_fingerprint`, `transport`, `tokenizer`, `encoding`, `serialization`, `measurement`, and per-scenario `name`, `tool`, `sizes`, `canonical_arguments`, `extract_fingerprint`, and `assert_fingerprint`. Server `server_version` and `revision` may differ across cross-revision checks. Volatile `timing` data is ignored during comparison and can be stripped with `--omit-timing`.
+* **Workload baselines (`benchmark_version = 1`):** Live runs and offline `workload check` share a single deterministic `WorkloadExecutionPlan`. Offline checks validate **both** `--baseline` and `--current` against the current TOML configuration across `benchmark_version`, `server_id`, `fixture_id`, `fixture_fingerprint`, `transport`, `encoding`, `serialization`, `measurement`, and per-scenario `name`, `tool`, `sizes`, `call_count`, `canonical_arguments` (including pagination overlays), `extract_fingerprint`, and `assert_fingerprint`. Changing assertions, extractors, arguments, sizes, or scenario names while reusing older artifacts fails closed with exit `2` (`incompatible`) instead of inheriting a stale `PASS`. Intentional budget-only policy changes remain compatible with recorded measurements.
+* **Artifact integrity & trust boundary:** `read_workload_baseline` enforces 1:1 size-to-result invariants, unique scenario names, strict numeric ranges, finite nonnegative timing statistics, and consistent pass/correctness/error flags (malformed artifacts return exit `2` with structured JSON error). Structural validation does not cryptographically authenticate externally supplied artifacts.
+* **Configured arguments in workload JSON:** Workload JSON artifacts store configured `canonical_arguments` for contract verification even though raw responses are omitted; use synthetic, non-sensitive arguments only.
+* **Trial stability vs. median budgeting:** `deterministic_across_trials` requires both identical byte/token metrics (`size_stable_across_trials`) and identical in-memory SHA-256 digests of canonical serialized responses (`content_stable_across_trials`). Budgets evaluate the nearest-rank median (`response_tokens_median`), not worst-case trials, and evaluate `max_tokens_per_useful_result` on exact unrounded rational ratios (`Fraction`).
 
 ## 7. Regression policies
 

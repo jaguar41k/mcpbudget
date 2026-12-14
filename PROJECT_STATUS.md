@@ -1,66 +1,45 @@
 # MCPBudget project status
 
-Updated 2026-12-14. Version `0.1.0` prepared for GitHub release and PyPI Trusted Publishing under distribution name **`mcpbudget-cli`** (untagged; not pushed, not published to PyPI or TestPyPI, no external outreach, and no claim of production adoption).
+Updated 2026-12-15. **Correctness recovery hotfix `0.1.1` prepared and locally verified on branch `hotfix/correctness-v0.1.1`** (branched from published tag `v0.1.0` / `f9b51d9`; untagged, unmerged, unpushed, unpublished).
 
-* **Product brand / GitHub repository / Python import namespace / CLI entry point:** `MCPBudget` / `https://github.com/jaguar41k/mcpbudget` / `mcpbudget` / `mcpbudget` (all unchanged).
-* **PyPI distribution name:** `mcpbudget-cli` (avoids Warehouse `ultranormalize_name` collision with existing unrelated `mcp-budget`).
-* **Public Git history on `main`:** Clean history authored with GitHub noreply email (`8a390fe` initial public preparation -> `c7fc59a` security hardening -> `5e68247` GitHub metadata -> this `mcpbudget-cli` PyPI publication preparation commit). Prior local history is preserved on local-only branch `backup/pre-public-history` (`1387c7a`).
+* **Published `v0.1.0` (`mcpbudget-cli==0.1.0`) confirmed affected** by C1–C4, C6 (JSON/CSV overwrite of resolved `fixture_manifest`), C10, C11, C12, C13, C14 (filesystem `reproduce.sh`), and C15.
+* **Preserved unreleased work:** `release/v0.1.1` (`c1a8b28`) remains untouched; feature-branch fixes (C5, C7, C8, C9, Markdown, Memory v2) are isolated on separate branch `fix/v0.1.1-hardened`.
 
 ## Current milestone
 
-* **M0 (Research & positioning):** Complete.
-* **M1 (Discovery-only inspection):** Complete and verified.
-* **M2 (Versioned catalog snapshots, diff, and regression engine):** Complete and verified.
-* **M3 (Generalized correctness-aware response scaling + first real-world Filesystem Server benchmark):** Complete and verified.
-* **M4 (Release engineering & open-source launch preparation):** **Complete locally; awaiting owner push, remote Linux/macOS/Windows CI verification, GitHub Private Vulnerability Reporting confirmation, `v0.1.0` GitHub Release tagging, and pending PyPI Trusted Publisher configuration + manual `publish-pypi.yml` dispatch.**
+* **Urgent Correctness Recovery Sprint (`hotfix/correctness-v0.1.1`):** Core correctness fixes (C1–C4, C6, C10–C15), regression suite (`184` tests, up from `157`), documentation honesty updates, and `0.1.1` packaging metadata verified locally across Python 3.11–3.14. **Awaiting owner review, remote cross-platform CI verification, public known-issue notice approval, tagging, and manual PyPI dispatch.**
 
-## Verified M4 release engineering & security audit work
+## Verified corrective work on `hotfix/correctness-v0.1.1`
 
-* **Packaging (`mcpbudget-cli==0.1.0`):**
-  * Set `[project] name = "mcpbudget-cli"` and `[tool.uv.build-backend] module-name = "mcpbudget"` in `pyproject.toml`, keeping the `mcpbudget` import namespace and `mcpbudget` CLI entry point (`mcpbudget.cli:app`) unchanged.
-  * Centralized distribution metadata lookup in `mcpbudget.DISTRIBUTION_NAME = "mcpbudget-cli"` and `mcpbudget.package_version()` across `cli.py`, `inspection.py`, `suite.py`, and `workload.py`.
-  * Updated `uv.lock` (single-line root package rename `mcpbudget` -> `mcpbudget-cli`; zero third-party dependency changes).
-  * Converted all image and document links in `README.md` to absolute GitHub URLs (`raw.githubusercontent.com` / `github.com/jaguar41k/mcpbudget/blob/main/...`) and verified PyPI long-description rendering with `twine check --strict` and `readme_renderer`.
-  * Built clean `dist/mcpbudget_cli-0.1.0-py3-none-any.whl` and `dist/mcpbudget_cli-0.1.0.tar.gz` (excluding stale `mcpbudget-*` files) and verified clean-venv installation, `import mcpbudget`, `mcpbudget --version`, `inspect`, `check`, `benchmark`, and `workload diff`.
-* **Manual OIDC Trusted Publishing workflow (`.github/workflows/publish-pypi.yml`):**
-  * Triggered **only** by manual `workflow_dispatch` with required `expected_version` input (cannot run automatically on ordinary pushes, PRs, or tags).
-  * Top-level `permissions: {}`; separated `build` job (`permissions: { contents: read }`) and `publish` job (`environment: pypi`, `permissions: { id-token: write }`) using commit-SHA-pinned actions (`actions/checkout`, `astral-sh/setup-uv`, `actions/upload-artifact`, `actions/download-artifact`, `pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3`).
-* **Independent security audit (`docs/security-audit.md`, committed in `c7fc59a`):**
-  * `pip-audit` (OSV & PyPI): `0` vulnerabilities across 55 locked packages; `bandit 1.9.4`: `0` High / `0` Medium / `0` Low; `gitleaks 8.30.1`: `0` leaks.
-  * Fixed 3 Medium and 4 Low/hardening findings with 9 regression tests (`157` total tests), and clarified that `mcp 2.3.0` pre-decode buffering requires OS/cgroup memory bounds on **both** the MCPBudget client process and external server containers.
-* **Cross-platform CI workflows:** `.github/workflows/ci.yml` covers `ubuntu-latest` (`3.11`–`3.14`), `macos-latest` (`3.12`, `3.14`), and `windows-latest` (`3.11`, `3.12`, `3.14`) including `mcpbudget_cli-*` wheel/sdist clean-install smoke tests and SHA-256-pinned Gitleaks scanning. Remote GitHub Actions have **not** been confirmed green yet from this local environment.
+* **C1 (stale offline correctness contracts):** Introduced single deterministic `WorkloadExecutionPlan` (`build_workload_plan`, `ensure_artifact_matches_plan`) shared by live `workload run` and offline/live `workload check`. Validates scenario names, tools, sizes, call arguments, pagination overlays, extraction/assertion fingerprints, fixture fingerprint, encoding, serialization, and measurement against both `--baseline` and `--current` (exit `2` `incompatible` on drift), while permitting intentional budget-only policy changes. Live `workload check` validates `--baseline` against the plan before spawning any server.
+* **C2 (recursive type-aware assertions & keyed IDs):** Replaced Python `==` with iterative recursive type-aware JSON comparison (`True != 1`, `False != 0`, `1 != 1.0`, `-0.0 != 0.0`, nested arrays/objects). Rejected unordered `exact_records` lacking valid unique identifiers instead of silently discarding/overwriting them, failed `unique_ids = true` on missing IDs (`missing_ids`), documented numeric/Unicode/integer-ID normalization semantics, and enabled nested expected JSON values consistently across TOML and manifests.
+* **C3 (manifest validation & completeness):** Added strict `ManifestEntry` validation before execution and in direct API calls, and enforced `expected_total_ids` unconditionally including on single-call workloads without `cross_page_unique`.
+* **C4 (artifact integrity):** Enforced strict schema, 1:1 size-to-result invariants, unique scenario names, strict numeric ranges, finite nonnegative timing models (`_TimingMetadata`), and consistent `correct`/`budget_passed`/`failure_reasons`/`passed` flags on `WorkloadBaseline`, returning exit `2` with structured JSON errors instead of false `PASS` or uncaught exceptions. Explicitly documented that structural validation does not cryptographically authenticate untrusted artifacts.
+* **C6, C10, C11, C12, C13, C14, C15:** Centralized atomic writes and path-collision guards (`_io.py`) protecting all inputs including resolved `fixture_manifest`, symlinks, and hard links before writing; documented `canonical_arguments` persistence in workload JSON artifacts and evaluated digest-based v2 design without premature format break; hardened CSV formula neutralization (including leading-whitespace prefixes) and strict timing validation; distinguished `size_stable_across_trials` from in-memory SHA-256 `content_stable_across_trials`; evaluated `max_tokens_per_useful_result` on unrounded `Fraction` ratios and fixed ordered `exact_records` `valid_record_count`; added optional `[[scenarios.checks]]` and opt-in `require_text_structured_equivalence`; switched `benchmarks/filesystem/reproduce.sh` to unique per-run ephemeral Docker volumes; removed dead branches.
 
-## PyPI naming verification (`mcpbudget-cli`, verified 2026-12-14)
+## Actual verification gates (`hotfix/correctness-v0.1.1`)
 
-* **PyPI (`pypi.org`):** `mcpbudget-cli`, `mcpbudget_cli`, `mcpbudget.cli`, `mcpbudgetcli`, `mcp-budget-cli`, `mcp_budget_cli`, `mcp.budget.cli`, `mcpbudget-c1i`, `mcpbudgetc1i`, `mcp-budget-c1i`, `mcp-budgetcli` all return **HTTP `404`** (zero PEP 503 or Warehouse `ultranormalize_name` collisions).
-* **TestPyPI (`test.pypi.org`):** `mcpbudget-cli` and all separator/collapsed variants return **HTTP `404`**.
+Host: macOS arm64, `uv 0.13.7`, Bandit `1.9.4`, `pip-audit`, Gitleaks `8.30.1`. Suite: **184 tests** (`157` existing + `27` new regression tests; `17` demonstrably failed in red stage before fixes).
 
-## Actual test results (`mcpbudget-cli==0.1.0`)
-
-Host: macOS arm64, `uv 0.13.7`, Gitleaks `8.30.1`, Bandit `1.9.4`, `pip-audit`, locked `uv.lock`. Suite: **157 tests** (114 unit + 43 integration).
-
-| Check / Environment | Result |
+| Gate | Result |
 | --- | --- |
-| `uv lock --check` | Passed (56 packages) |
-| `uv run --locked ruff check .` | Passed (0 errors) |
-| `uv run --locked ruff format --check .` | Passed (50 files) |
-| `uv run --locked mypy` + benchmark scripts | Passed (strict mode, 30 files) |
-| `bandit 1.9.4` (`src/`, `examples/`, `benchmarks/filesystem/*.py`) | Passed (**0 High, 0 Medium, 0 Low**) |
-| `pip-audit` (OSV & PyPI across 55 locked packages) | Passed (**0 known vulnerabilities**) |
-| Python `3.11.15` (`pytest -q`, `.venv-3.11`) | **157 passed** (31.48s) |
-| Python `3.12.16` (`pytest -q`, `.venv`) | **157 passed** (32.39s) |
-| Python `3.13.12` (`pytest -q`, `.venv-3.13`) | **157 passed** (34.49s) |
-| Python `3.14.6` (`pytest -q`, `.venv-3.14`) | **157 passed** (34.20s) |
-| `uv build --no-sources` + `twine check --strict dist/*` + `readme_renderer` | Passed (`mcpbudget_cli-0.1.0` `.whl` + `.tar.gz`; 17,906 B clean GFM HTML) |
-| Clean wheel & sdist install smoke tests (`mcpbudget_cli-0.1.0`) | Passed (`import mcpbudget`, `mcpbudget 0.1.0`, `inspect`, `check`, `benchmark`, `workload diff`) |
-| `gitleaks` (working tree + staged + `main` history) | Passed (`0` leaks found) |
+| `uv lock --check` | Passed (56 packages; single-line `0.1.0 -> 0.1.1` bump, zero third-party dep changes) |
+| `uv run --locked ruff check .` / `ruff format --check .` | Passed (0 errors / 53 files formatted) |
+| Strict `mypy` (`src`, `tests`, `examples`, `benchmarks/filesystem/generate_*.py`) | Passed (31 + 2 files, 0 issues) |
+| `bandit 1.9.4` (`src/`, `examples/`, `benchmarks/filesystem/generate_*.py`) | Passed (**0 High, 0 Medium, 0 Low**) |
+| `pip-audit` (OSV & PyPI across locked packages) | Passed (**0 known vulnerabilities**) |
+| Python `3.11.15` (`pytest -q`) | **184 passed** (56.59s) |
+| Python `3.12.16` (`pytest -q`) | **184 passed** (54.13s) |
+| Python `3.13.12` (`pytest -q`) | **184 passed** (53.11s) |
+| Python `3.14.7` (`pytest -q`) | **184 passed** (58.69s) |
+| `uv build --no-sources` + `twine check --strict dist/*` | Passed (`mcpbudget_cli-0.1.1` `.whl` + `.tar.gz`) |
+| Clean wheel & sdist install smoke tests + audit reproducer rerun | Passed (`mcpbudget 0.1.1`; C1–C4, C6, C11–C13 verified fixed) |
+| `gitleaks` (working tree + repo) & `/Users/` privacy grep | Passed (`0` leaks found) |
 
-**Not executed locally:** Remote GitHub Actions on Ubuntu, macOS, and Windows runners, and remote PyPI Trusted Publishing.
+## Outstanding risks & blockers before publishing `v0.1.1`
 
-## Exact remaining publication steps (owner actions)
-
-1. Review local commits (`5e68247` + this commit) and push `main` to `origin/main`.
-2. Confirm `.github/workflows/ci.yml` and `.github/workflows/context-budget.yml` pass remotely across Ubuntu, macOS, and Windows.
-3. Enable GitHub Private Vulnerability Reporting, configure repository description/topics (`docs/launch.md`), and create the GitHub `pypi` deployment environment (with required reviewer approval and branch/tag restriction).
-4. Configure a **Pending Trusted Publisher** on PyPI (`https://pypi.org/manage/account/publishing/`) for project `mcpbudget-cli`, owner `jaguar41k`, repo `mcpbudget`, workflow `publish-pypi.yml`, environment `pypi`.
-5. Set repository visibility to Public (when ready), tag `v0.1.0`, publish the GitHub Release using `docs/release-notes-v0.1.0.md` with `dist/mcpbudget_cli-0.1.0-py3-none-any.whl`, `dist/mcpbudget_cli-0.1.0.tar.gz`, and `SHA256SUMS`, and manually trigger `.github/workflows/publish-pypi.yml` with `expected_version = 0.1.0`.
+* **Remote cross-platform CI not yet executed:** Push `hotfix/correctness-v0.1.1` for PR review and verify `.github/workflows/ci.yml` on Ubuntu, macOS, and Windows before tagging/publishing.
+* **Public known-issue notice for `v0.1.0`:** Drafted for owner approval; do not publish or yank `v0.1.0` without explicit owner authorization.
+* **Existing `v0.1.0` baseline artifacts:** Valid `v0.1.0` workload artifacts with consistent invariants and matching contracts remain compatible; malformed artifacts or stale contracts now fail closed with exit `2` and require regeneration. Legacy `v0.1.0` artifacts do not include `content_stable_across_trials` (they recorded metric stability only).
+* **Pre-decode SDK buffering (`mcp 2.3.0`):** Remains a documented trust boundary requiring OS/container memory and runtime bounds on both the MCPBudget client process and external server containers (`SECURITY.md`).
+* **Configured arguments in `benchmark_version = 1`:** Workload JSON artifacts continue storing `canonical_arguments` for compatibility; migrating to digest-only default requires a planned `benchmark_version = 2` format change.

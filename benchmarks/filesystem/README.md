@@ -36,7 +36,7 @@ Every server run executes inside an ephemeral Docker container with:
 
 ## Summary of measured results (`o200k_base` estimated serialized tokens)
 
-All 35 scenario-size cells (`5` measured repetitions after `1` warmup run = `175` measured trials per revision) passed **100% of configured correctness assertions** and were **100% deterministic across trials**.
+All 35 scenario-size cells (`5` measured repetitions after `1` warmup run = `175` measured trials per revision) passed **all configured correctness assertions** on the extracted text channel with identical byte/token metrics across repeated trials (historical `v0.1.0` artifacts recorded metric stability; `v0.1.1+` additionally verifies canonical serialized content-digest stability in memory). Note that `structuredContent` was measured separately (`structured_tokens`) and was not independently asserted in this `v0.1.0` fixture contract.
 
 ### 1. Scaling & representation views on upstream `2.4.3`
 
@@ -70,7 +70,7 @@ Because upstream populates both `content[0].text` and `structuredContent: { cont
 2. **Equivalent flat listing efficiency:** On `flat-500` where `list_directory` and `directory_tree` expose the same filenames and file/directory classification, `directory_tree` consumes **3.00×** more serialized `CallToolResult` tokens (`27,027` vs `9,021`) and **2.45×** more raw text tokens (`11,002` vs `4,499`).
 3. **Metadata & filename-length scaling:** `list_directory_with_sizes` adds `+11.08` serialized wire tokens/file (`+61.4%`) on 12-char names (`flat-500`) and `+11.40` wire tokens/file (`+33.3%`) on 52-char names (`long-100`). Lengthening filenames from 12 to 52 chars raises `list_directory` cost by `+87.9%` (`18.21` -> `34.21` wire tokens/file).
 4. **Upstream `2026.8.31` -> `2.4.3` is response-stable & `--read-only` cuts catalog overhead:** Upstream per-record output text did not regress (`+0` `text_tokens`), while catalog size grew `+52.87%` (`14 -> 16` tools) and enabling `--read-only` cuts catalog tokens by **-37.53%** (`-1,630` tokens) with identical read results.
-5. **Pretty-printing cost in `directory_tree` (local experimental variant):** Compacting `JSON.stringify(treeData, null, 2)` to `JSON.stringify(treeData)` cuts `directory_tree` tokens by **45.4%–52.7%** across all tested client views and tree shapes while passing 100% of configured tree assertions.
+5. **Pretty-printing cost in `directory_tree` (local experimental variant):** Compacting `JSON.stringify(treeData, null, 2)` to `JSON.stringify(treeData)` cuts `directory_tree` local serialized token estimates by **45.4%–52.7%** across all tested client views and tree shapes while passing all configured tree assertions on the extracted JSON text. Actual model billing impact depends on which view the MCP host forwards and is not measured here.
 
 ## Reproduce from scratch
 
