@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a bug in MCPBudget with sanitized reproduction steps
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** report security vulnerabilities in public issues. See `SECURITY.md` for private reporting instructions.
+        Remove any credentials, private URLs, private tool descriptions, or raw server logs before submitting.
+  - type: input
+    id: version
+    attributes:
+      label: MCPBudget version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Python version
+      placeholder: "Ubuntu 24.04 / Python 3.12.16 / uv 0.13.7"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the actual behavior versus the expected behavior (including CLI exit code).
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Sanitized minimal reproduction
+      description: Exact command and minimal synthetic TOML config (no secrets or private server details).
+      render: shell
+    validations:
+      required: true

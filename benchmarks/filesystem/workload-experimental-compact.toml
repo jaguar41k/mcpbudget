@@ -1,0 +1,162 @@
+# CLEARLY LABELED LOCAL EXPERIMENTAL MODIFICATION (NOT an upstream release).
+# Based on @modelcontextprotocol/server-filesystem@2.4.3 with one local change:
+#   directory_tree JSON.stringify(treeData, null, 2) -> JSON.stringify(treeData)
+# Used to measure token savings from compacting pretty-printed JSON while proving
+# 100% of tree correctness assertions remain satisfied.
+version = 1
+server_id = "mcp-server-filesystem"
+revision = "experimental-2.4.3-compact-tree"
+synthetic = true
+
+[server]
+transport = "stdio"
+command = "docker"
+args = [
+  "run",
+  "--rm",
+  "-i",
+  "--network=none",
+  "--read-only",
+  "--user=65534:65534",
+  "--cap-drop=ALL",
+  "--security-opt=no-new-privileges",
+  "--memory=256m",
+  "--memory-swap=256m",
+  "--cpus=1",
+  "--pids-limit=64",
+  "--mount",
+  "type=volume,src=mcpbudget-fs-fixtures,dst=/fixtures,readonly",
+  "mcpbudget-fs-experimental:2.4.3-compact-tree",
+  "/fixtures",
+]
+timeout_seconds = 30.0
+max_pages = 100
+
+[tokenizer]
+encoding = "o200k_base"
+
+[workload]
+fixture_id = "filesystem-v1"
+fixture_manifest = "manifest.json"
+fixture_fingerprint = "f859adf095be9cfe46b17a4dc77117262e30814bc1d706b6affbd355e8cf21f1"
+allowed_tools = ["list_directory", "list_directory_with_sizes", "directory_tree"]
+repetitions = 5
+warmup_runs = 1
+request_timeout_seconds = 15.0
+max_response_bytes = 2097152
+
+[budgets]
+max_growth_percent = 5.0
+
+[[scenarios]]
+name = "list_directory_flat"
+tool = "list_directory"
+sizes = [1, 10, 25, 50, 100, 250, 500]
+arguments = { path = "/fixtures/flat-{size}" }
+
+[scenarios.extract]
+adapter = "text_lines"
+prefix_tags = { "[FILE] " = "file", "[DIR] " = "directory" }
+
+[scenarios.assert]
+count_equals_size = true
+id_field = "name"
+unique_ids = true
+ordered = false
+required_fields = ["name", "type"]
+manifest_key = "flat_names"
+
+[[scenarios]]
+name = "list_dir_sizes_flat"
+tool = "list_directory_with_sizes"
+sizes = [1, 10, 25, 50, 100, 250, 500]
+arguments = { path = "/fixtures/flat-{size}", sortBy = "name" }
+
+[scenarios.extract]
+adapter = "text_lines"
+prefix_tags = { "[FILE] " = "file", "[DIR] " = "directory" }
+ignore_prefixes = ["Total:", "Combined size:"]
+trailing_size = true
+
+[scenarios.assert]
+count_equals_size = true
+id_field = "name"
+unique_ids = true
+ordered = true
+required_fields = ["name", "type", "size_text"]
+manifest_key = "flat_sizes"
+
+[[scenarios]]
+name = "directory_tree_flat"
+tool = "directory_tree"
+sizes = [1, 10, 25, 50, 100, 250, 500]
+arguments = { path = "/fixtures/flat-{size}" }
+
+[scenarios.extract]
+adapter = "text_json"
+flatten_children = "children"
+name_field = "name"
+
+[scenarios.assert]
+count_equals_size = true
+id_field = "path"
+unique_ids = true
+ordered = false
+required_fields = ["path", "type", "parent", "depth"]
+manifest_key = "flat_tree"
+
+[[scenarios]]
+name = "list_directory_long"
+tool = "list_directory"
+sizes = [1, 10, 25, 50, 100]
+arguments = { path = "/fixtures/long-{size}" }
+
+[scenarios.extract]
+adapter = "text_lines"
+prefix_tags = { "[FILE] " = "file", "[DIR] " = "directory" }
+
+[scenarios.assert]
+count_equals_size = true
+id_field = "name"
+unique_ids = true
+ordered = false
+required_fields = ["name", "type"]
+manifest_key = "long_names"
+
+[[scenarios]]
+name = "list_dir_sizes_long"
+tool = "list_directory_with_sizes"
+sizes = [1, 10, 25, 50, 100]
+arguments = { path = "/fixtures/long-{size}", sortBy = "name" }
+
+[scenarios.extract]
+adapter = "text_lines"
+prefix_tags = { "[FILE] " = "file", "[DIR] " = "directory" }
+ignore_prefixes = ["Total:", "Combined size:"]
+trailing_size = true
+
+[scenarios.assert]
+count_equals_size = true
+id_field = "name"
+unique_ids = true
+ordered = true
+required_fields = ["name", "type", "size_text"]
+manifest_key = "long_sizes"
+
+[[scenarios]]
+name = "directory_tree_nested"
+tool = "directory_tree"
+sizes = [10, 25, 50, 100]
+arguments = { path = "/fixtures/nested-{size}" }
+
+[scenarios.extract]
+adapter = "text_json"
+flatten_children = "children"
+name_field = "name"
+
+[scenarios.assert]
+id_field = "path"
+unique_ids = true
+ordered = false
+required_fields = ["path", "type", "parent", "depth"]
+manifest_key = "nested_tree"

@@ -1,0 +1,16 @@
+.venv*/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+dist/
+build/
+.env
+.DS_Store
+context-report.json
+workload-report.json
+workload-report.csv
+benchmarks/filesystem/.fixtures/
+.venv-ci/

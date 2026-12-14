@@ -1,0 +1,16 @@
+synthetic,fixture,encoding,catalog_tokens,catalog_sha256,limit,revision,result_count,argument_tokens,response_bytes,response_tokens,structured_bytes,structured_tokens,text_tokens,delta_tokens,delta_percent,step_tokens,tokens_per_useful_result,correct,budget_passed,passed,failure_reasons,errors,budget_violations
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,1,baseline,1,9,249,82,49,17,31,0,0.0,,82.0,true,true,true,,,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,1,inflated,1,9,680,149,258,48,65,67,81.71,,149.0,true,false,false,budget,,max_growth_tokens
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,1,missing,0,9,137,38,14,4,7,-44,-53.66,,,false,true,false,correctness,count;ids_or_order,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,10,baseline,10,9,1241,433,374,125,229,0,0.0,351,43.3,true,true,true,,,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,10,inflated,10,9,5551,1103,2464,435,569,670,154.73,954,110.3,true,false,false,budget,,max_growth_tokens
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,10,missing,9,9,1129,394,337,113,207,-39,-9.01,356,,false,true,false,correctness,count;ids_or_order,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,25,baseline,25,9,2921,1018,929,305,559,0,0.0,585,40.72,true,true,true,,,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,25,inflated,25,9,13696,2693,6154,1080,1409,1675,164.54,1590,107.72,true,false,false,budget,,max_growth_tokens
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,25,missing,24,9,2809,979,892,293,537,-39,-3.83,585,,false,true,false,correctness,count;ids_or_order,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,50,baseline,50,9,5721,1993,1854,605,1109,0,0.0,975,39.86,true,true,true,,,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,50,inflated,50,9,27271,5343,12304,2155,2809,3350,168.09,2650,106.86,true,false,false,budget,,max_growth_tokens
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,50,missing,49,9,5609,1954,1817,593,1087,-39,-1.96,975,,false,true,false,correctness,count;ids_or_order,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,100,baseline,100,9,11323,3943,3705,1205,2209,0,0.0,1950,39.43,true,true,true,,,
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,100,inflated,100,9,54423,10643,24605,4305,5609,6700,169.92,5300,106.43,true,false,false,budget,,max_growth_tokens
+true,synthetic-search-v1,o200k_base,106,86f02b0b49854d13a9989b63153bb46079bda8477d4d3d1062c1dd42cb9bc671,100,missing,99,9,11209,3904,3667,1193,2187,-39,-0.99,1950,,false,true,false,correctness,count;ids_or_order,

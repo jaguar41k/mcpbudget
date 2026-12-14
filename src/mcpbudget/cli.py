@@ -1,0 +1,455 @@
+"""Command line entry point. Raw server diagnostics must stay out of CI logs."""
+
+import asyncio
+import json
+import logging
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict
+from importlib.metadata import version as package_version
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
+
+from . import suite, workload
+from .config import Config, load_config
+from .inspection import measure
+from .models import InspectionError, Report
+from .regression import Comparison, Delta, compare
+from .snapshots import Snapshot, capture, read_snapshot, write_snapshot
+from .tokenizers import Tiktoken, resolve_encoding
+from .transports import discover
+
+app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
+workload_app = typer.Typer(
+    no_args_is_help=True,
+    add_completion=False,
+    pretty_exceptions_enable=False,
+    help="Run and compare generalized correctness-aware MCP response workloads.",
+)
+app.add_typer(workload_app, name="workload")
+
+
+def _print_version(show: bool) -> None:
+    if show:
+        typer.echo(f"mcpbudget {package_version('mcpbudget')}")
+        raise typer.Exit(0)
+
+
+@app.callback()
+def main(
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            callback=_print_version,
+            is_eager=True,
+            help="Show the installed MCPBudget version and exit.",
+        ),
+    ] = False,
+) -> None:
+    """Measure estimated MCP context consumption."""
+
+
+def _print_report(report: Report) -> None:
+    console = Console()
+    console.print(f"MCPBudget • {report.server_id} • {report.encoding}", style="bold")
+    table = Table("Tool", "Name", "Description", "Input", "Output", "Definition", "Bytes")
+    for column in table.columns[1:]:
+        column.justify = "right"
+    for tool in report.tools:
+        table.add_row(
+            Text(tool.name),
+            str(tool.name_tokens),
+            str(tool.description_tokens),
+            str(tool.input_schema_tokens),
+            str(tool.output_schema_tokens),
+            str(tool.tokens),
+            str(tool.bytes),
+        )
+    console.print(table)
+    console.print(
+        f"{report.tool_count} tools • {report.total_schema_tokens} estimated tokens "
+        f"• {report.total_schema_bytes} bytes"
+    )
+    console.print("Serialized JSON estimate. Field counts are independent. Provider usage unknown.")
+
+
+ConfigPath = Annotated[Path, typer.Option("--config", "-c", help="Reviewed TOML configuration.")]
+JsonFlag = Annotated[bool, typer.Option("--json", help="Emit machine-readable JSON on stdout.")]
+
+
+def _json(value: object) -> None:
+    typer.echo(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False))
+
+
+@contextmanager
+def _operation(as_json: bool) -> Iterator[None]:
+    # SDK and HTTP diagnostics can contain URLs, server messages or invalid input.
+    previous = logging.root.manager.disable
+    try:
+        logging.disable(logging.CRITICAL)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            yield
+    except InspectionError as exc:
+        if as_json:
+            _json({"error": {"code": exc.code, "message": exc.message}})
+        else:
+            typer.echo(f"MCPBudget [{exc.code}] {exc.message}", err=True)
+        raise typer.Exit(2) from None
+    finally:
+        logging.disable(previous)
+
+
+def _capture(config: Config, include_definitions: bool = False) -> Snapshot:
+    tokenizer = Tiktoken(config.tokenizer)
+    return capture(
+        asyncio.run(discover(config.server)),
+        tokenizer,
+        config,
+        include_definitions=include_definitions,
+    )
+
+
+@app.command()
+def inspect(config: ConfigPath, as_json: JsonFlag = False) -> None:
+    """List and measure all tool definitions without invoking any tools."""
+    with _operation(as_json):
+        settings = load_config(config)
+        tokenizer = Tiktoken(settings.tokenizer)
+        report = measure(
+            asyncio.run(discover(settings.server)),
+            tokenizer,
+            server_id=settings.server_id,
+            transport=settings.server.transport,
+        )
+        if as_json:
+            _json(asdict(report))
+        else:
+            _print_report(report)
+
+
+@app.command()
+def snapshot(
+    config: ConfigPath,
+    output: Annotated[
+        Path, typer.Option("--output", "-o", help="JSON path to replace atomically.")
+    ],
+    include_definitions: Annotated[
+        bool,
+        typer.Option(
+            "--include-definitions",
+            help="Include raw definitions in the file only. May expose secrets.",
+        ),
+    ] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Save discovery measurements and hashes. No tool calls or policy checks."""
+    with _operation(as_json):
+        try:
+            if output.resolve() == config.resolve():
+                raise InspectionError("config", "Use different configuration and output paths.")
+        except (OSError, RuntimeError):
+            raise InspectionError(
+                "config", "Cannot resolve configuration or output path."
+            ) from None
+        result = _capture(load_config(config), include_definitions)
+        write_snapshot(output, result)
+        if as_json:
+            _json(result.model_dump(exclude={"definitions"}))
+        else:
+            typer.echo(
+                f"Saved {result.tool_count} tools, {result.total_schema_tokens} estimated tokens."
+            )
+
+
+def _format_delta(label: str, change: Delta) -> str:
+    percent = f"{change.percent:+.2f}%" if change.percent is not None else "n/a"
+    before = change.baseline if change.baseline is not None else "-"
+    after = change.current if change.current is not None else "-"
+    return f"{label}  {before} -> {after}  ({change.delta:+d}, {percent})"
+
+
+def _comparison(report: Comparison, as_json: bool, *, checking: bool) -> None:
+    if as_json:
+        _json(asdict(report))
+    else:
+        typer.echo(f"MCPBudget | {report.server_id} | {report.encoding} estimated tokens")
+        typer.echo(_format_delta("Catalog", report.catalog))
+        for tool in report.tools:
+            typer.echo(_format_delta(f"[{tool.status}] {tool.name}", tool.definition))
+            for label, change in (
+                ("Input schema", tool.input_schema),
+                ("Output schema", tool.output_schema),
+            ):
+                if change.delta:
+                    typer.echo(_format_delta(f"  {label}", change))
+        for failure in report.violations:
+            target = f"{failure.tool} {failure.metric}" if failure.tool else failure.metric
+            reason = f"{target} violates {failure.policy}"
+            if failure.limit is not None:
+                if failure.policy == "max_growth_percent":
+                    actual = (
+                        f"{failure.actual:+.6g}%"
+                        if failure.actual is not None
+                        else "growth from zero"
+                    )
+                    reason += f" (observed {actual}, limit {failure.limit:g}%)"
+                else:
+                    reason += f" (observed {failure.actual}, limit {failure.limit})"
+            typer.echo(f"FAIL  {reason}")
+        if checking and report.passed:
+            typer.echo("PASS  All configured budgets satisfied.")
+    if not report.passed:
+        raise typer.Exit(1)
+
+
+@app.command()
+def diff(
+    baseline: Annotated[Path, typer.Argument(help="Earlier snapshot JSON.")],
+    current: Annotated[Path, typer.Argument(help="Later snapshot JSON.")],
+    as_json: JsonFlag = False,
+) -> None:
+    """Compare two snapshots offline. Changes alone do not fail this command."""
+    with _operation(as_json):
+        _comparison(
+            compare(read_snapshot(baseline), read_snapshot(current)), as_json, checking=False
+        )
+
+
+@app.command()
+def check(
+    config: ConfigPath,
+    baseline: Annotated[Path, typer.Option("--baseline", help="Trusted reference snapshot JSON.")],
+    current: Annotated[
+        Path | None,
+        typer.Option(
+            "--current", help="Use this snapshot offline instead of starting the configured server."
+        ),
+    ] = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Enforce configured budgets. Exit 0 on pass, 1 on violations, 2 on errors."""
+    with _operation(as_json):
+        settings = load_config(config)
+        policy = settings.budgets
+        policy.require_policy()
+        before = read_snapshot(baseline)
+        if (
+            before.server_id != settings.server_id
+            or before.fixture_id != settings.fixture_id
+            or before.transport != settings.server.transport
+            or before.encoding != resolve_encoding(settings.tokenizer)
+        ):
+            raise InspectionError(
+                "incompatible",
+                "Match server_id, fixture_id, transport and encoding to the baseline.",
+            )
+        after = read_snapshot(current) if current is not None else _capture(settings)
+        _comparison(compare(before, after, policy), as_json, checking=True)
+
+
+@app.command()
+def benchmark(
+    config: ConfigPath,
+    allow_calls: Annotated[
+        bool,
+        typer.Option(
+            "--allow-calls", help="Permit configured search calls on bundled local fixtures only."
+        ),
+    ] = False,
+    revision: Annotated[
+        str | None,
+        typer.Option(
+            "--revision",
+            help="Evaluate one synthetic revision (baseline, inflated or missing).",
+        ),
+    ] = None,
+    csv_output: Annotated[
+        Path | None,
+        typer.Option("--csv", help="Write clearly labeled synthetic benchmark rows to a CSV file."),
+    ] = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Run the synthetic search prototype. Exit 0 on pass, 1 on regression, 2 on errors."""
+    with _operation(as_json):
+        if csv_output is not None:
+            try:
+                if csv_output.resolve() == config.resolve():
+                    raise InspectionError("config", "Use different configuration and CSV paths.")
+            except (OSError, RuntimeError):
+                raise InspectionError(
+                    "config", "Cannot resolve configuration or CSV path."
+                ) from None
+        result = workload.run(config, allow_calls=allow_calls, revision=revision)
+        if csv_output is not None:
+            workload.write_csv(csv_output, result)
+        if as_json:
+            _json(result)
+        else:
+            typer.echo(workload.render(result))
+        if not result["passed"]:
+            raise typer.Exit(1)
+
+
+def _check_distinct_paths(target: Path, protected: list[Path], label: str) -> None:
+    try:
+        resolved_target = target.resolve()
+        for existing in protected:
+            if resolved_target == existing.resolve():
+                raise InspectionError("config", f"Output {label} path must not overwrite inputs.")
+    except InspectionError:
+        raise
+    except (OSError, RuntimeError):
+        raise InspectionError("config", f"Cannot resolve {label} path.") from None
+
+
+@workload_app.command("run")
+def workload_run(
+    config: ConfigPath,
+    allow_calls: Annotated[
+        bool,
+        typer.Option("--allow-calls", help="Explicitly permit invoking allowlisted MCP tools."),
+    ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Save versioned workload JSON atomically."),
+    ] = None,
+    csv_output: Annotated[
+        Path | None,
+        typer.Option("--csv", help="Write workload metrics as CSV atomically."),
+    ] = None,
+    omit_timing: Annotated[
+        bool,
+        typer.Option("--omit-timing", help="Omit volatile timing metadata from JSON output."),
+    ] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Execute configured scenarios on an explicit MCP server. Exit 0 pass, 1 fail, 2 error."""
+    with _operation(as_json):
+        if output is not None:
+            _check_distinct_paths(output, [config], "JSON")
+        if csv_output is not None:
+            _check_distinct_paths(csv_output, [config], "CSV")
+        report = suite.run_suite(config, allow_calls=allow_calls, omit_timing=omit_timing)
+        if output is not None:
+            suite.write_workload_baseline(output, report, omit_timing=omit_timing)
+        if csv_output is not None:
+            suite.write_suite_csv(csv_output, report)
+        if as_json:
+            _json(report)
+        else:
+            typer.echo(suite.render_suite_run(report))
+        if not report["passed"]:
+            raise typer.Exit(1)
+
+
+@workload_app.command("diff")
+def workload_diff(
+    baseline: Annotated[Path, typer.Argument(help="Earlier workload baseline JSON.")],
+    current: Annotated[Path, typer.Argument(help="Later workload result JSON.")],
+    as_json: JsonFlag = False,
+) -> None:
+    """Compare two compatible workload JSON files offline without executing tools."""
+    with _operation(as_json):
+        report = suite.compare_workloads(
+            suite.read_workload_baseline(baseline),
+            suite.read_workload_baseline(current),
+            enforce_budgets=False,
+        )
+        if as_json:
+            _json(report)
+        else:
+            typer.echo(suite.render_suite_comparison(report, checking=False))
+
+
+@workload_app.command("check")
+def workload_check(
+    config: ConfigPath,
+    baseline: Annotated[Path, typer.Option("--baseline", help="Trusted workload baseline JSON.")],
+    current: Annotated[
+        Path | None,
+        typer.Option("--current", help="Compare an existing workload result JSON offline."),
+    ] = None,
+    allow_calls: Annotated[
+        bool,
+        typer.Option("--allow-calls", help="Explicitly permit invoking allowlisted MCP tools."),
+    ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Save the measured current run JSON atomically."),
+    ] = None,
+    csv_output: Annotated[
+        Path | None,
+        typer.Option("--csv", help="Write the measured current run metrics as CSV atomically."),
+    ] = None,
+    omit_timing: Annotated[
+        bool,
+        typer.Option("--omit-timing", help="Omit volatile timing metadata when saving --output."),
+    ] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Enforce workload correctness and budgets against a baseline. Exit 0/1/2."""
+    with _operation(as_json):
+        if current is None and not allow_calls:
+            raise InspectionError(
+                "config",
+                "Live workload check requires --allow-calls, or pass --current for offline check.",
+            )
+        protected = [config, baseline] + ([current] if current is not None else [])
+        if output is not None:
+            _check_distinct_paths(output, protected, "JSON")
+        if csv_output is not None:
+            _check_distinct_paths(csv_output, protected, "CSV")
+
+        settings, _, fingerprint = suite.load_suite_config(config)
+        before = suite.read_workload_baseline(baseline)
+        if (
+            before.server_id != settings.server_id
+            or before.fixture_id != settings.workload.fixture_id
+            or before.fixture_fingerprint != fingerprint
+            or before.transport != settings.server.transport
+            or before.encoding != resolve_encoding(settings.tokenizer)
+        ):
+            raise InspectionError(
+                "incompatible",
+                "Match server_id, fixture_id, fixture_fingerprint, transport, and encoding "
+                "to the workload baseline.",
+            )
+        if current is not None:
+            after = suite.read_workload_baseline(current)
+            if output is not None or csv_output is not None:
+                after_dict = after.model_dump()
+                if output is not None:
+                    suite.write_workload_baseline(output, after_dict, omit_timing=omit_timing)
+                if csv_output is not None:
+                    suite.write_suite_csv(csv_output, after_dict)
+        else:
+            measured = suite.run_suite(config, allow_calls=True, omit_timing=omit_timing)
+            if output is not None:
+                suite.write_workload_baseline(output, measured, omit_timing=omit_timing)
+            if csv_output is not None:
+                suite.write_suite_csv(csv_output, measured)
+            after = suite.WorkloadBaseline.model_validate(measured)
+
+        per_scenario = {sc.name: sc.budgets for sc in settings.scenarios if sc.budgets is not None}
+        comparison = suite.compare_workloads(
+            before,
+            after,
+            default_budget=settings.budgets,
+            scenario_budgets=per_scenario,
+            enforce_budgets=True,
+        )
+        if as_json:
+            _json(comparison)
+        else:
+            typer.echo(suite.render_suite_comparison(comparison, checking=True))
+        if not comparison["passed"]:
+            raise typer.Exit(1)

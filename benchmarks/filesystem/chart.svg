@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 495" width="1040" height="495" role="img" aria-label="MCPBudget Filesystem Server Benchmark Results">
+<defs>
+  <style>
+    .bg { fill: #ffffff; }
+    .panel { fill: #f8fafc; stroke: #e2e8f0; stroke-width: 1; }
+    .title { font: 700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; }
+    .subtitle { font: 400 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #475569; }
+    .ptitle { font: 600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; }
+    .axis { stroke: #cbd5e1; stroke-width: 1; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; stroke-dasharray: 3,3; }
+    .tick { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #475569; }
+    .label { font: 500 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #1e293b; }
+    .val { font: 600 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0f172a; }
+    .delta { font: 600 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #0f766e; }
+    .note { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #64748b; }
+  </style>
+</defs>
+<rect class="bg" x="0" y="0" width="1040" height="495" rx="10" />
+<text class="title" x="24" y="32">MCP Reference Filesystem Server — Correctness-Aware Context Scaling</text>
+<text class="subtitle" x="24" y="51">Measured with MCPBudget 0.1.0 (o200k_base estimated serialized tokens, isolated Docker containers, 35/35 assertions passed across 5 trials)</text>
+<rect class="panel" x="24" y="68" width="464" height="372" rx="8" />
+<text class="ptitle" x="40" y="92">A. Serialized CallToolResult Scaling (Flat 1–500 Files)</text>
+<line class="axis" x1="82" y1="324.0" x2="466" y2="324.0" />
+<text class="tick" x="74" y="327.5" text-anchor="end">0</text>
+<line class="grid" x1="82" y1="288.7" x2="466" y2="288.7" />
+<text class="tick" x="74" y="292.2" text-anchor="end">5k</text>
+<line class="grid" x1="82" y1="253.3" x2="466" y2="253.3" />
+<text class="tick" x="74" y="256.8" text-anchor="end">10k</text>
+<line class="grid" x1="82" y1="218.0" x2="466" y2="218.0" />
+<text class="tick" x="74" y="221.5" text-anchor="end">15k</text>
+<line class="grid" x1="82" y1="182.7" x2="466" y2="182.7" />
+<text class="tick" x="74" y="186.2" text-anchor="end">20k</text>
+<line class="grid" x1="82" y1="147.3" x2="466" y2="147.3" />
+<text class="tick" x="74" y="150.8" text-anchor="end">25k</text>
+<line class="grid" x1="82" y1="112.0" x2="466" y2="112.0" />
+<text class="tick" x="74" y="115.5" text-anchor="end">30k</text>
+<line class="axis" x1="82.8" y1="324" x2="82.8" y2="328" />
+<text class="tick" x="82.8" y="342" text-anchor="middle">1</text>
+<line class="axis" x1="158.8" y1="324" x2="158.8" y2="328" />
+<text class="tick" x="158.8" y="342" text-anchor="middle">100</text>
+<line class="axis" x1="274.0" y1="324" x2="274.0" y2="328" />
+<text class="tick" x="274.0" y="342" text-anchor="middle">250</text>
+<line class="axis" x1="466.0" y1="324" x2="466.0" y2="328" />
+<text class="tick" x="466.0" y="342" text-anchor="middle">500</text>
+<text class="tick" x="274.0" y="358" text-anchor="middle">Directory size (files)</text>
+<polyline fill="none" stroke="#dc2626" stroke-width="2.4" points="82.8,323.4 89.7,320.0 101.2,314.3 120.4,304.7 158.8,285.6 274.0,228.4 466.0,133.0" />
+<circle cx="82.8" cy="323.4" r="3" fill="#dc2626" />
+<circle cx="89.7" cy="320.0" r="3" fill="#dc2626" />
+<circle cx="101.2" cy="314.3" r="3" fill="#dc2626" />
+<circle cx="120.4" cy="304.7" r="3" fill="#dc2626" />
+<circle cx="158.8" cy="285.6" r="3" fill="#dc2626" />
+<circle cx="274.0" cy="228.4" r="3" fill="#dc2626" />
+<circle cx="466.0" cy="133.0" r="3" fill="#dc2626" />
+<polyline fill="none" stroke="#d97706" stroke-width="2.4" points="82.8,323.4 89.7,321.5 101.2,318.5 120.4,313.3 158.8,303.1 274.0,272.3 466.0,221.1" />
+<circle cx="82.8" cy="323.4" r="3" fill="#d97706" />
+<circle cx="89.7" cy="321.5" r="3" fill="#d97706" />
+<circle cx="101.2" cy="318.5" r="3" fill="#d97706" />
+<circle cx="120.4" cy="313.3" r="3" fill="#d97706" />
+<circle cx="158.8" cy="303.1" r="3" fill="#d97706" />
+<circle cx="274.0" cy="272.3" r="3" fill="#d97706" />
+<circle cx="466.0" cy="221.1" r="3" fill="#d97706" />
+<polyline fill="none" stroke="#0f766e" stroke-width="2.4" stroke-dasharray="6,4" points="82.8,323.6 89.7,321.8 101.2,318.9 120.4,313.9 158.8,304.0 274.0,274.3 466.0,224.9" />
+<circle cx="82.8" cy="323.6" r="3" fill="#0f766e" />
+<circle cx="89.7" cy="321.8" r="3" fill="#0f766e" />
+<circle cx="101.2" cy="318.9" r="3" fill="#0f766e" />
+<circle cx="120.4" cy="313.9" r="3" fill="#0f766e" />
+<circle cx="158.8" cy="304.0" r="3" fill="#0f766e" />
+<circle cx="274.0" cy="274.3" r="3" fill="#0f766e" />
+<circle cx="466.0" cy="224.9" r="3" fill="#0f766e" />
+<polyline fill="none" stroke="#2563eb" stroke-width="2.4" points="82.8,323.7 89.7,322.6 101.2,320.7 120.4,317.5 158.8,311.1 274.0,292.1 466.0,260.3" />
+<circle cx="82.8" cy="323.7" r="3" fill="#2563eb" />
+<circle cx="89.7" cy="322.6" r="3" fill="#2563eb" />
+<circle cx="101.2" cy="320.7" r="3" fill="#2563eb" />
+<circle cx="120.4" cy="317.5" r="3" fill="#2563eb" />
+<circle cx="158.8" cy="311.1" r="3" fill="#2563eb" />
+<circle cx="274.0" cy="292.1" r="3" fill="#2563eb" />
+<circle cx="466.0" cy="260.3" r="3" fill="#2563eb" />
+<line x1="42" y1="371" x2="62" y2="371" stroke="#dc2626" stroke-width="2.4" />
+<text class="label" x="69" y="374">Upstream 2.4.3: directory_tree</text>
+<text class="val" x="472" y="374" text-anchor="end">27,027 tok @ 500</text>
+<line x1="42" y1="387" x2="62" y2="387" stroke="#d97706" stroke-width="2.4" />
+<text class="label" x="69" y="390">Upstream 2.4.3: list_directory_with_sizes</text>
+<text class="val" x="472" y="390" text-anchor="end">14,561 tok @ 500</text>
+<line x1="42" y1="403" x2="62" y2="403" stroke="#0f766e" stroke-width="2.4" stroke-dasharray="6,4" />
+<text class="label" x="69" y="406">Experimental (local): compact directory_tree</text>
+<text class="val" x="472" y="406" text-anchor="end">14,026 tok @ 500</text>
+<line x1="42" y1="419" x2="62" y2="419" stroke="#2563eb" stroke-width="2.4" />
+<text class="label" x="69" y="422">Upstream 2.4.3: list_directory</text>
+<text class="val" x="472" y="422" text-anchor="end">9,021 tok @ 500</text>
+<rect class="panel" x="508" y="68" width="508" height="372" rx="8" />
+<text class="ptitle" x="524" y="92">B. 500-File directory_tree by Client View (Upstream vs. Exp.)</text>
+<text class="label" x="524" y="130">Full CallToolResult</text>
+<text class="delta" x="524" y="146">-48.10%</text>
+<rect x="658" y="116" width="225.0" height="15" rx="3" fill="#dc2626" />
+<text class="val" x="889.0" y="127.5">27,027 (up)</text>
+<rect x="658" y="135" width="116.8" height="15" rx="3" fill="#0f766e" />
+<text class="val" x="780.8" y="146.5">14,026 (exp)</text>
+<text class="label" x="524" y="184">structuredContent only</text>
+<text class="delta" x="524" y="200">-48.13%</text>
+<rect x="658" y="170" width="112.4" height="15" rx="3" fill="#dc2626" />
+<text class="val" x="776.4" y="181.5">13,506 (up)</text>
+<rect x="658" y="189" width="58.3" height="15" rx="3" fill="#0f766e" />
+<text class="val" x="722.3" y="200.5">7,005 (exp)</text>
+<text class="label" x="524" y="238">Raw text content only</text>
+<text class="delta" x="524" y="254">-45.44%</text>
+<rect x="658" y="224" width="91.6" height="15" rx="3" fill="#dc2626" />
+<text class="val" x="755.6" y="235.5">11,002 (up)</text>
+<rect x="658" y="243" width="50.0" height="15" rx="3" fill="#0f766e" />
+<text class="val" x="714.0" y="254.5">6,003 (exp)</text>
+<line class="axis" x1="524" y1="284" x2="1000" y2="284" />
+<text class="ptitle" x="524" y="306">C. Tool Catalog Footprint (Upstream Revisions &amp; --read-only)</text>
+<text class="label" x="524" y="334">Upstream 2026.8.31 (14 tools)</text>
+<rect x="703" y="322" width="104.7" height="16" rx="3" fill="#64748b" />
+<text class="val" x="813.7" y="334">2,841 tok</text>
+<text class="label" x="524" y="368">Upstream 2.4.3 default (16)</text>
+<rect x="703" y="356" width="160.0" height="16" rx="3" fill="#d97706" />
+<text class="val" x="869.0" y="368">4,343 tok (+52.9%)</text>
+<text class="label" x="524" y="402">Upstream 2.4.3 --read-only (10)</text>
+<rect x="703" y="390" width="99.9" height="16" rx="3" fill="#2563eb" />
+<text class="val" x="808.9" y="402">2,713 tok (-37.53%)</text>
+<text class="note" x="24" y="467">Notes: Token counts are local tiktoken estimates over canonical JSON, not provider billing usage. AI clients differ in forwarding text, structuredContent, or full results.</text>
+<text class="note" x="24" y="483">Experimental compact-tree (synthetic=true) is a local 1-line JSON indentation change to 2.4.3, not an upstream release. Source: benchmarks/filesystem/results*.json</text>
+</svg>

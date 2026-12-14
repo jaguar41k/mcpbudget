@@ -1,0 +1,23 @@
+version = 1
+server_id = "local-demo"
+
+[server]
+transport = "stdio"
+command = "python"
+args = ["examples/demo_server.py"]
+timeout_seconds = 30
+max_pages = 100
+
+[tokenizer]
+encoding = "o200k_base"
+
+[budgets]
+total_schema_tokens = 200
+tool_tokens = 120
+max_growth_tokens = 10
+max_growth_percent = 10
+allow_additions = false
+allow_removals = false
+
+[budgets.tools.status]
+tool_tokens = 75

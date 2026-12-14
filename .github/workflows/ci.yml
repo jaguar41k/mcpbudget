@@ -1,0 +1,111 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  lint-and-typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - run: uv lock --check
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked mypy
+      - run: uv run --locked mypy benchmarks/filesystem/generate_fixtures.py
+
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+          - os: ubuntu-latest
+            python: "3.12"
+          - os: ubuntu-latest
+            python: "3.13"
+          - os: ubuntu-latest
+            python: "3.14"
+          - os: macos-latest
+            python: "3.12"
+          - os: macos-latest
+            python: "3.14"
+          - os: windows-latest
+            python: "3.11"
+          - os: windows-latest
+            python: "3.12"
+          - os: windows-latest
+            python: "3.14"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - name: Prepare tokenizer data
+        run: uv run --locked python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"
+      - run: uv run --locked pytest -q
+      - run: uv build --no-sources
+      - name: Smoke-test wheel and sdist installation in clean environments
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked python - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          for kind, pattern in (("wheel", "*.whl"), ("sdist", "*.tar.gz")):
+              artifact = next(Path("dist").glob(pattern))
+              venv_dir = Path(f".venv-smoke-{kind}")
+              subprocess.run(["uv", "venv", "--clear", str(venv_dir), "--python", sys.executable], check=True)
+              bin_dir = venv_dir / ("Scripts" if os.name == "nt" else "bin")
+              py_exe = bin_dir / ("python.exe" if os.name == "nt" else "python")
+              cli_exe = bin_dir / ("mcpbudget.exe" if os.name == "nt" else "mcpbudget")
+              subprocess.run(["uv", "pip", "install", "--python", str(py_exe), str(artifact)], check=True)
+              env = {**os.environ, "PATH": f"{bin_dir.resolve()}{os.pathsep}{os.environ.get('PATH', '')}"}
+              ver = subprocess.run([str(cli_exe), "--version"], check=True, capture_output=True, text=True, env=env)
+              assert ver.stdout.strip().startswith("mcpbudget "), ver.stdout
+              subprocess.run([str(cli_exe), "--help"], check=True, capture_output=True, text=True, env=env)
+              insp = subprocess.run([str(cli_exe), "inspect", "-c", "examples/demo.toml", "--json"], check=True, capture_output=True, text=True, env=env)
+              assert json.loads(insp.stdout)["total_schema_tokens"] == 171
+              chk = subprocess.run([str(cli_exe), "check", "-c", "examples/demo.toml", "--baseline", "examples/baseline.json", "--json"], check=True, capture_output=True, text=True, env=env)
+              assert json.loads(chk.stdout)["passed"] is True
+              bench = subprocess.run([str(cli_exe), "benchmark", "-c", "examples/workload.toml", "--allow-calls", "--revision", "baseline", "--json"], check=True, capture_output=True, text=True, env=env)
+              assert json.loads(bench.stdout)["passed"] is True
+              print(f"SMOKE OK: {kind} ({artifact.name})")
+          PY
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install verified Gitleaks v8.30.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks version
+      - name: Scan repository history for secrets
+        shell: bash
+        run: /tmp/gitleaks detect --source . --redact --verbose --no-banner

@@ -1,0 +1,64 @@
+name: Context budget
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - name: Install MCPBudget from this revision
+        run: uv sync --locked --no-dev
+      - name: Prepare tokenizer data
+        run: uv run --locked --no-dev python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
+      - name: Compare local demo with the reviewed baseline
+        run: |
+          uv run --locked --no-dev mcpbudget check -c examples/demo.toml \
+            --baseline examples/baseline.json --json > context-report.json
+      - name: Keep the JSON report even on budget failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: context-report
+          path: context-report.json
+          if-no-files-found: error
+          retention-days: 7
+
+  workload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - name: Install MCPBudget from this revision
+        run: uv sync --locked --no-dev
+      - name: Prepare tokenizer data
+        run: uv run --locked --no-dev python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
+      - name: Run synthetic correctness-aware workload gate
+        run: |
+          uv run --locked --no-dev mcpbudget benchmark -c examples/workload.toml \
+            --allow-calls --revision baseline --csv workload-report.csv \
+            --json > workload-report.json
+      - name: Keep the workload reports even on regression failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workload-report
+          path: |
+            workload-report.json
+            workload-report.csv
+          if-no-files-found: error
+          retention-days: 7

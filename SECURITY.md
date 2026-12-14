@@ -1,0 +1,59 @@
+# Security policy and boundary
+
+MCPBudget separates **discovery-only** commands from **explicitly opted-in tool execution**:
+
+* `inspect`, `snapshot`, `diff`, and `check` send discovery and session traffic only (or read local snapshot files offline). They never invoke a discovered MCP tool.
+* `benchmark` invokes tools only when `--allow-calls` is explicitly passed, only against the bundled local `mcpbudget._search_server` fixture (`synthetic-search-v1`), and only for `search`.
+* `workload run` and live `workload check` invoke tools only when `--allow-calls` is explicitly passed, only against the explicitly configured server, and only for tools listed in `workload.allowed_tools` after verifying catalog presence. `workload diff` and `workload check --current` are strictly offline and never launch a server.
+
+Discovery over stdio still executes the specified program, and Streamable HTTP still contacts the specified endpoint. An allowlist does **not** substitute for OS- or container-level isolation. MCPBudget does **not** safely execute arbitrary untrusted MCP servers without external isolation.
+
+## Operational isolation requirements
+
+* **Review commands, packages, and configs before execution.** Pin package versions and digests, install third-party Node/Python servers with lifecycle scripts disabled (`npm install --ignore-scripts`), and never point a privileged CI job at untrusted pull-request code or config.
+* **Isolate external MCP servers in containers.** For any external server (as implemented in [benchmarks/filesystem/](benchmarks/filesystem/README.md)), run inside an ephemeral, unprivileged container with:
+  * `--network=none` (network disabled at runtime)
+  * `--read-only` root filesystem and read-only synthetic fixture mounts (`readonly`)
+  * Non-root user (`--user=65534:65534`), `--cap-drop=ALL`, `--security-opt=no-new-privileges`
+  * Hard resource bounds (`--memory=256m --memory-swap=256m --cpus=1 --pids-limit=64`)
+  * Zero mounts of home directories, personal files, SSH keys, API credentials, production data, or the Docker socket.
+* **Restrict HTTP endpoints.** Only `https://` or loopback `http://` (`localhost`, `127.0.0.1`, `::1`) without URL userinfo, query strings, or fragments is accepted. Ambient proxy env vars are disabled (`trust_env=False`), redirects remain same-origin without HTTPS downgrade, and `terminate_on_close=False` avoids sending HTTP `DELETE` during inspection.
+
+## Post-decode SDK buffering limitation (`mcp 2.3.0`)
+
+* Discovery enforces `max_pages`, cumulative normalized catalog size (`4 MiB`), and `timeout_seconds`. Workloads enforce `request_timeout_seconds` and `max_response_bytes` (up to `16 MiB`).
+* **Critical limitation:** `mcp.client.stdio.stdio_client` accumulates stdout lines into an unbounded string buffer before JSON/Pydantic parsing, and `mcp.client.streamable_http` calls `await response.aread()` on `application/json` responses without a byte cap before parsing (`text/event-stream` enforces `DEFAULT_MAX_SSE_EVENT_SIZE = 1 MiB` pre-decode).
+* **MCPBudget's post-decode size checks do NOT protect against pre-decode memory exhaustion from a malicious or runaway server.** Replacing the official MCP SDK transport solely to add pre-decode framing is intentionally avoided in favor of OS/container cgroup memory, CPU, PID, and timeout limits (`--memory`, `--memory-swap`, `--pids-limit`, `--cpus`).
+* Subprocess cleanup in `mcp.client.stdio` runs inside a cancel-shielded scope (`SIGTERM` -> `SIGKILL` to the process tree on POSIX; Job Object termination on Windows) and can briefly outlast configured timeouts.
+* Tokenizer vocabulary downloads run outside MCP deadlines; prepopulate `TIKTOKEN_CACHE_DIR` for isolated CI runs.
+
+## Untrusted server content, assertions, and privacy
+
+* The CLI discards child stderr (`os.devnull`) and suppresses SDK logging and warnings. Never execute or interpolate tool descriptions, schemas, or responses as instructions or shell commands.
+* Declarative workload assertions (`src/mcpbudget/assertions.py`) use strict Pydantic configs and fixed, non-executable adapters (`structured_json`, `text_json`, `text_lines`) with literal `{size}` / `{page}` placeholders only — no Python `eval`, no shell evaluation, and no user-supplied regexes.
+* `safe_identifier` rejects empty identifiers, names longer than 256 characters, nonprintable/control/bidi characters, and legacy CI command markers (`##[`).
+* Snapshots omit raw tool definitions by default (`--include-definitions` writes them to the file only, never to `--json` stdout) and never persist connection commands, arguments, or URLs.
+* `read_snapshot`, `read_workload_baseline`, and manifest loading cap reads at `32 MiB`, reject duplicate JSON keys, and reject non-RFC 8259 constants (`NaN`, `Infinity`, `-Infinity`).
+
+## Supported versions
+
+| Version | Supported |
+| --- | --- |
+| `0.1.x` | Yes |
+| `< 0.1.0` | No |
+
+## Reporting a vulnerability
+
+**Do not open a public GitHub issue for security vulnerabilities.**
+
+Once hosted on GitHub, report vulnerabilities privately through **GitHub Private Vulnerability Reporting** (`Security` tab -> `Advisories` -> `Report a vulnerability` on the project repository).
+
+Include:
+
+* Affected MCPBudget version and Python/OS environment.
+* Sanitized reproduction steps and minimal synthetic configuration.
+* Potential security impact and any suggested mitigation.
+
+Never include real credentials, private tool names, private URLs, or unredacted server logs in reports.
+
+> **Maintainer pre-launch action:** Immediately after creating the public GitHub repository, enable **Private vulnerability reporting** under `Settings -> Code security -> Private vulnerability reporting` (or add a dedicated security contact email in this file before public announcement).

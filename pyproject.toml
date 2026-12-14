@@ -1,0 +1,90 @@
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "mcpbudget"
+version = "0.1.0"
+description = "Reproducible, correctness-aware context consumption regression testing for MCP servers"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = [
+  "mcp",
+  "model-context-protocol",
+  "tokens",
+  "context-budget",
+  "regression-testing",
+  "benchmarking",
+  "ci",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Testing",
+  "Typing :: Typed",
+]
+dependencies = [
+  "anyio>=4.16,<5",
+  "httpx2>=2.18.1,<3",
+  "mcp>=2.3,<3",
+  "pydantic>=2.14,<3",
+  "rich>=15,<16",
+  "tiktoken>=0.14,<0.15",
+  "typer>=0.29,<0.30",
+]
+
+[project.scripts]
+mcpbudget = "mcpbudget.cli:app"
+
+[dependency-groups]
+dev = [
+  "mypy>=2.4,<3",
+  "pytest>=9.2,<10",
+  "pytest-asyncio>=1.5,<2",
+  "ruff>=0.17.7,<0.18",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [".venv-*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests", "examples"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv.build-backend]
+source-include = [
+  "examples/*.py",
+  "examples/*.toml",
+  "examples/*.json",
+  "examples/*.csv",
+  "benchmarks/filesystem/*.md",
+  "benchmarks/filesystem/*.py",
+  "benchmarks/filesystem/*.toml",
+  "benchmarks/filesystem/*.sh",
+  "benchmarks/filesystem/*.svg",
+  "benchmarks/filesystem/Dockerfile.*",
+  "tests/**/*.py",
+  "docs/*.md",
+  "*.md",
+  "uv.lock",
+]

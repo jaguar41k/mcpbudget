@@ -1,0 +1,16 @@
+# Clearly labeled LOCAL EXPERIMENTAL variant of @modelcontextprotocol/server-filesystem@2.4.3.
+# NOT an upstream release. Modifies only directory_tree pretty-printing indentation:
+#   JSON.stringify(treeData, null, 2) -> JSON.stringify(treeData)
+# All file paths, types, nested children, and other tools remain identical to upstream 2.4.3.
+FROM mcpbudget-fs-upstream:2.4.3
+
+USER 0:0
+RUN node -e ' \
+  const fs = require("fs"); \
+  const file = "/app/node_modules/@modelcontextprotocol/server-filesystem/dist/server.js"; \
+  const src = fs.readFileSync(file, "utf8"); \
+  const target = "JSON.stringify(treeData, null, 2)"; \
+  if (!src.includes(target)) { throw new Error("Expected upstream target not found"); } \
+  fs.writeFileSync(file, src.replace(target, "JSON.stringify(treeData)"), "utf8"); \
+'
+USER 65534:65534

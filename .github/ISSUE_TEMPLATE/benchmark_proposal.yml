@@ -1,0 +1,36 @@
+name: Benchmark proposal
+description: Propose a reproducible, local, credential-free MCP server workload benchmark
+labels: ["benchmark"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        MCPBudget benchmarks run strictly locally against deterministic synthetic fixtures without private credentials or paid APIs.
+  - type: input
+    id: target
+    attributes:
+      label: Target MCP server repository and pinned version
+      placeholder: "https://github.com/org/server @ v1.2.3"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Concrete developer problem
+      description: Link to public issues or describe the response-scaling or completeness failure mode.
+    validations:
+      required: true
+  - type: textarea
+    id: fixture
+    attributes:
+      label: Deterministic local fixture & correctness assertions
+      description: Describe the synthetic fixture data, sizes, allowlisted read-only tools, and exact assertions.
+    validations:
+      required: true
+  - type: textarea
+    id: isolation
+    attributes:
+      label: Local isolation & license notes
+      description: Confirm open-source license, zero credential requirements, and container/sandbox plan.
+    validations:
+      required: true

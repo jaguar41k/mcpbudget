@@ -1,0 +1,11 @@
+# Synthetic only. The benchmark command also requires --allow-calls.
+version = 1
+fixture = "synthetic-search-v1"
+allow_tools = ["search"]
+limits = [1, 10, 25, 50, 100]
+timeout_seconds = 15.0
+max_response_bytes = 262144
+max_growth_tokens = 0
+
+[tokenizer]
+encoding = "o200k_base"

@@ -1,0 +1,1204 @@
+"""Generalized, correctness-aware MCP workload runner, baselines, and comparisons.
+
+Executes only explicitly configured, allowlisted tools when --allow-calls is passed.
+Keeps deterministic workload measurements separate from volatile monotonic timings.
+"""
+
+import asyncio
+import csv
+import hashlib
+import io
+import json
+import math
+import os
+import tempfile
+import time
+import tomllib
+from contextlib import AsyncExitStack
+from fractions import Fraction
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any, Literal, Self
+
+import anyio
+import httpx2
+from anyio import CancelScope, fail_after
+from mcp import Client, StdioServerParameters, stdio_client
+from mcp.client import Transport
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from .assertions import (
+    AssertionSpec,
+    ExtractConfig,
+    evaluate_assertions,
+    evaluate_cross_page,
+    extract_records,
+)
+from .config import Count, Label, ServerConfig, StdioServer, TokenizerConfig
+from .inspection import canonical_json
+from .models import InspectionError, safe_identifier, unwrap_exception
+from .snapshots import MAX_FILE_BYTES
+from .tokenizers import Tiktoken, Tokenizer
+from .transports import _list_tools
+
+BENCHMARK_VERSION = 1
+SERIALIZATION_ID = "sdk-call-result-no-meta-v1"
+MEASUREMENT_ID = "estimated_serialized_json"
+MAX_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024
+
+TIMING_METHOD_NOTE = (
+    "Round-trip latency covers client JSON-RPC serialization, transport IPC, server processing, "
+    "and SDK decoding; it is not pure server processing time. Nearest-rank small-sample "
+    "percentiles are descriptive only."
+)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class WorkloadBudget(_Strict):
+    max_response_tokens: Count | None = None
+    max_growth_tokens: Count | None = None
+    max_growth_percent: float | None = Field(default=None, ge=0)
+    max_tokens_per_useful_result: float | None = Field(default=None, gt=0)
+
+    def merged_with(self, override: "WorkloadBudget | None") -> "WorkloadBudget":
+        if override is None:
+            return self
+        merged = self.model_dump()
+        merged.update(override.model_dump(exclude_none=True))
+        return WorkloadBudget(**merged)
+
+    def has_any(self) -> bool:
+        return any(
+            value is not None
+            for value in (
+                self.max_response_tokens,
+                self.max_growth_tokens,
+                self.max_growth_percent,
+                self.max_tokens_per_useful_result,
+            )
+        )
+
+
+class WorkloadSettings(_Strict):
+    fixture_id: Label
+    fixture_manifest: str | None = Field(default=None, min_length=1)
+    fixture_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    allowed_tools: list[str] = Field(min_length=1, max_length=64)
+    repetitions: int = Field(default=3, ge=1, le=50)
+    warmup_runs: int = Field(default=1, ge=0, le=10)
+    request_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
+    max_response_bytes: int = Field(default=524288, ge=1, le=MAX_RESPONSE_LIMIT_BYTES)
+
+    @field_validator("allowed_tools")
+    @classmethod
+    def check_allowed_tools(cls, tools: list[str]) -> list[str]:
+        if len(tools) != len(set(tools)) or not all(safe_identifier(name) for name in tools):
+            raise ValueError("Invalid allowed_tools list")
+        return tools
+
+
+class ScenarioConfig(_Strict):
+    name: Label
+    tool: str = Field(min_length=1)
+    sizes: list[int] = Field(min_length=1, max_length=20)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    size_arg: str | None = Field(default=None, min_length=1)
+    pages: list[dict[str, Any]] | None = Field(default=None, min_length=1, max_length=50)
+    extract: ExtractConfig
+    assertions: AssertionSpec = Field(alias="assert")
+    budgets: WorkloadBudget | None = None
+
+    @field_validator("sizes")
+    @classmethod
+    def check_sizes(cls, sizes: list[int]) -> list[int]:
+        if any(isinstance(n, bool) or n < 1 for n in sizes):
+            raise ValueError("Sizes must be positive integers")
+        if sizes != sorted(set(sizes)):
+            raise ValueError("Sizes must be strictly increasing and distinct")
+        return sizes
+
+
+class WorkloadSuiteConfig(_Strict):
+    version: int = Field(ge=1, le=1)
+    server_id: Label = "local"
+    revision: Label | None = None
+    synthetic: bool = False
+    server: ServerConfig
+    tokenizer: TokenizerConfig = Field(default_factory=TokenizerConfig)
+    workload: WorkloadSettings
+    budgets: WorkloadBudget = Field(default_factory=WorkloadBudget)
+    scenarios: list[ScenarioConfig] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def check_scenarios(self) -> Self:
+        names = [scenario.name for scenario in self.scenarios]
+        if len(names) != len(set(names)):
+            raise ValueError("Duplicate scenario name")
+        allowed = set(self.workload.allowed_tools)
+        for scenario in self.scenarios:
+            if scenario.tool not in allowed:
+                raise ValueError("Scenario tool is not in workload.allowed_tools")
+        return self
+
+
+def _unique_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return obj
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Unsupported JSON constant: {token}")
+
+
+def _sha256_canonical(value: object) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _substitute_placeholders(value: Any, *, size: int, page_index: int | None = None) -> Any:
+    """Apply safe literal {size} and {page} substitution to strings without eval."""
+    if isinstance(value, str):
+        rendered = value.replace("{size}", str(size))
+        if page_index is not None:
+            rendered = rendered.replace("{page}", str(page_index))
+        return rendered
+    if isinstance(value, list):
+        return [_substitute_placeholders(item, size=size, page_index=page_index) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _substitute_placeholders(val, size=size, page_index=page_index)
+            for key, val in value.items()
+        }
+    return value
+
+
+def _build_call_arguments(scenario: ScenarioConfig, size: int) -> list[dict[str, Any]]:
+    base = _substitute_placeholders(scenario.arguments, size=size)
+    if scenario.size_arg is not None:
+        base[scenario.size_arg] = size
+    if scenario.pages is None:
+        return [base]
+    calls: list[dict[str, Any]] = []
+    for idx, page_overlay in enumerate(scenario.pages):
+        merged = {**base, **_substitute_placeholders(page_overlay, size=size, page_index=idx)}
+        calls.append(merged)
+    return calls
+
+
+def nearest_rank_percentile(values: list[float], percentile: float) -> float:
+    """Compute documented nearest-rank percentile on a non-empty list."""
+    ordered = sorted(values)
+    rank = max(1, min(len(ordered), math.ceil(percentile / 100.0 * len(ordered))))
+    return ordered[rank - 1]
+
+
+def nearest_rank_int(values: list[int], percentile: float) -> int:
+    ordered = sorted(values)
+    rank = max(1, min(len(ordered), math.ceil(percentile / 100.0 * len(ordered))))
+    return ordered[rank - 1]
+
+
+def summarize_timing(samples_ms: list[float]) -> dict[str, Any]:
+    rounded = [round(sample, 3) for sample in samples_ms]
+    return {
+        "sample_count": len(rounded),
+        "min": round(min(samples_ms), 3),
+        "p50": round(nearest_rank_percentile(samples_ms, 50.0), 3),
+        "p95": round(nearest_rank_percentile(samples_ms, 95.0), 3),
+        "max": round(max(samples_ms), 3),
+        "samples": rounded,
+    }
+
+
+def _load_manifest(
+    config_path: Path, settings: WorkloadSettings
+) -> tuple[dict[str, Any] | None, str]:
+    if settings.fixture_manifest is None:
+        fingerprint = settings.fixture_fingerprint or _sha256_canonical(
+            {"fixture_id": settings.fixture_id, "inline": True}
+        )
+        return None, fingerprint
+    manifest_path = Path(settings.fixture_manifest)
+    if not manifest_path.is_absolute():
+        manifest_path = config_path.parent / manifest_path
+    try:
+        with manifest_path.open("rb") as stream:
+            raw = stream.read(MAX_FILE_BYTES + 1)
+        if len(raw) > MAX_FILE_BYTES:
+            raise InspectionError("config", "Fixture manifest exceeds 32 MiB.")
+        parsed = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_json_pairs,
+            parse_constant=_reject_json_constant,
+        )
+        if not isinstance(parsed, dict):
+            raise ValueError("Expected JSON object")
+        computed = _sha256_canonical(parsed)
+    except InspectionError:
+        raise
+    except (OSError, ValueError, RecursionError):
+        raise InspectionError(
+            "config", "Cannot load fixture_manifest. Check path and strict JSON syntax."
+        ) from None
+    if settings.fixture_fingerprint is not None and settings.fixture_fingerprint != computed:
+        raise InspectionError(
+            "config", "fixture_fingerprint does not match the canonical fixture_manifest digest."
+        )
+    return parsed, computed
+
+
+def _resolve_manifest_entry(
+    manifest: dict[str, Any] | None, scenario: ScenarioConfig, size: int
+) -> dict[str, Any] | None:
+    key = scenario.assertions.manifest_key
+    if key is None:
+        return None
+    if manifest is None:
+        raise InspectionError("config", "Scenario sets manifest_key without fixture_manifest.")
+    scenarios_map = manifest.get("scenarios")
+    if not isinstance(scenarios_map, dict) or key not in scenarios_map:
+        raise InspectionError("config", "Scenario manifest_key not found in fixture_manifest.")
+    size_map = scenarios_map[key]
+    if not isinstance(size_map, dict) or str(size) not in size_map:
+        raise InspectionError("config", "Requested scenario size missing from fixture_manifest.")
+    entry = size_map[str(size)]
+    if not isinstance(entry, dict):
+        raise InspectionError("config", "Invalid manifest entry; expected a JSON object.")
+    return entry
+
+
+def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str]:
+    try:
+        with path.open("rb") as stream:
+            config = WorkloadSuiteConfig.model_validate(tomllib.load(stream))
+    except OSError:
+        raise InspectionError(
+            "config", "Cannot read the specified workload configuration."
+        ) from None
+    except ValidationError as exc:
+        error = exc.errors(include_input=False, include_context=False)[0]
+        loc = error["loc"]
+        if error["type"] == "extra_forbidden":
+            message = "Unknown workload configuration option. Check allowed keys."
+        elif "server" in loc:
+            message = "Check [server] transport, command/url, timeout_seconds, and max_pages."
+        elif "workload" in loc:
+            message = (
+                "Check [workload] fixture_id, allowed_tools, repetitions, warmup_runs, "
+                "request_timeout_seconds, and max_response_bytes."
+            )
+        elif "scenarios" in loc:
+            message = (
+                "Check [[scenarios]] names, allowlisted tools, increasing sizes, extract, "
+                "and assert blocks."
+            )
+        elif "budgets" in loc:
+            message = "Check [budgets] nonnegative token and percentage limits."
+        else:
+            message = "Invalid workload TOML configuration. Check field names and types."
+        raise InspectionError("config", message) from None
+    except (ValueError, RecursionError):
+        raise InspectionError(
+            "config", "Expected valid UTF-8 TOML without duplicate keys."
+        ) from None
+
+    manifest, fingerprint = _load_manifest(path, config.workload)
+    # Validate all manifest lookups before starting any server.
+    for scenario in config.scenarios:
+        for size in scenario.sizes:
+            _resolve_manifest_entry(manifest, scenario, size)
+    return config, manifest, fingerprint
+
+
+def _measure_call_result(
+    result: CallToolResult,
+    max_response_bytes: int,
+    tokenizer: Tokenizer,
+    extract: ExtractConfig,
+) -> tuple[dict[str, int], list[dict[str, Any]], list[str]]:
+    if result.is_error or result.result_type != "complete":
+        raise InspectionError("workload", "Tool call did not return a successful complete result.")
+    payload = result.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    raw_bytes = len(canonical_json(payload).encode("utf-8"))
+    if raw_bytes > max_response_bytes:
+        raise InspectionError("response_limit", "Tool response exceeded max_response_bytes.")
+    payload.pop("_meta", None)
+    serialized = canonical_json(payload)
+    structured_bytes = 0
+    structured_tokens = 0
+    if result.structured_content is not None:
+        structured_json = canonical_json(result.structured_content)
+        structured_bytes = len(structured_json.encode("utf-8"))
+        structured_tokens = tokenizer.count(structured_json)
+    text_tokens = sum(
+        tokenizer.count(block.text) for block in result.content if block.type == "text"
+    )
+    metrics = {
+        "response_bytes": len(serialized.encode("utf-8")),
+        "response_tokens": tokenizer.count(serialized),
+        "structured_bytes": structured_bytes,
+        "structured_tokens": structured_tokens,
+        "text_tokens": text_tokens,
+    }
+    records, extract_errors = extract_records(result, extract)
+    return metrics, records, extract_errors
+
+
+def _evaluate_absolute_budgets(
+    response_tokens: int,
+    tokens_per_useful_result: float | None,
+    budget: WorkloadBudget,
+) -> list[str]:
+    violations: list[str] = []
+    if budget.max_response_tokens is not None and response_tokens > budget.max_response_tokens:
+        violations.append("max_response_tokens")
+    if (
+        budget.max_tokens_per_useful_result is not None
+        and tokens_per_useful_result is not None
+        and Fraction(str(tokens_per_useful_result))
+        > Fraction(str(budget.max_tokens_per_useful_result))
+    ):
+        violations.append("max_tokens_per_useful_result")
+    return violations
+
+
+def _evaluate_relative_budgets(
+    base_tokens: int,
+    current_tokens: int,
+    tokens_per_useful_result: float | None,
+    budget: WorkloadBudget,
+) -> list[str]:
+    violations = _evaluate_absolute_budgets(current_tokens, tokens_per_useful_result, budget)
+    delta = current_tokens - base_tokens
+    if delta > 0:
+        if budget.max_growth_tokens is not None and delta > budget.max_growth_tokens:
+            violations.append("max_growth_tokens")
+        if budget.max_growth_percent is not None and 100 * delta > base_tokens * Fraction(
+            str(budget.max_growth_percent)
+        ):
+            violations.append("max_growth_percent")
+    return violations
+
+
+async def _run_suite_async(
+    config: WorkloadSuiteConfig,
+    manifest: dict[str, Any] | None,
+    fixture_fingerprint: str,
+    tokenizer: Tokenizer,
+) -> dict[str, Any]:
+    with CancelScope(
+        deadline=anyio.current_time() + config.server.timeout_seconds
+    ) as startup_scope:
+        async with AsyncExitStack() as stack:
+            transport: Transport
+            if isinstance(config.server, StdioServer):
+                params = StdioServerParameters(
+                    command=config.server.command, args=config.server.args
+                )
+                stderr = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))  # noqa: ASYNC230
+                transport = stdio_client(params, errlog=stderr)
+            else:
+                http = await stack.enter_async_context(
+                    httpx2.AsyncClient(trust_env=False, timeout=None)
+                )
+                transport = streamable_http_client(
+                    config.server.url, http_client=http, terminate_on_close=False
+                )
+
+            t_start = time.perf_counter_ns()
+            async with Client(transport, cache=None) as client:
+                startup_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
+                # Startup completed; individual discovery and call deadlines govern from here.
+                startup_scope.deadline = math.inf
+                return await _run_connected_suite(
+                    client, startup_ms, config, manifest, fixture_fingerprint, tokenizer
+                )
+    if startup_scope.cancelled_caught:
+        raise InspectionError("timeout", "MCP server startup exceeded timeout_seconds.")
+    raise InspectionError("workload", "Workload execution terminated unexpectedly.")
+
+
+async def _run_connected_suite(
+    client: Client,
+    startup_ms: float,
+    config: WorkloadSuiteConfig,
+    manifest: dict[str, Any] | None,
+    fixture_fingerprint: str,
+    tokenizer: Tokenizer,
+) -> dict[str, Any]:
+    if True:
+        t_disc = time.perf_counter_ns()
+        with fail_after(config.server.timeout_seconds):
+            catalog = await _list_tools(client, config.server.max_pages)
+        discovery_ms = (time.perf_counter_ns() - t_disc) / 1_000_000.0
+
+        for meta_value in (catalog.server_name, catalog.server_version):
+            if meta_value is not None and not safe_identifier(meta_value):
+                raise InspectionError("workload", "Unsafe or oversized server metadata.")
+
+        ordered_tools = sorted(catalog.tools, key=lambda tool: tool["name"])
+        by_name = {tool["name"]: tool for tool in ordered_tools}
+        missing_tools = [name for name in config.workload.allowed_tools if name not in by_name]
+        if missing_tools:
+            raise InspectionError(
+                "workload", "One or more allowed_tools are missing from the server catalog."
+            )
+
+        catalog_json = canonical_json(ordered_tools)
+        allowed_defs: dict[str, dict[str, Any]] = {}
+        for name in config.workload.allowed_tools:
+            defn_json = canonical_json(by_name[name])
+            allowed_defs[name] = {
+                "tokens": tokenizer.count(defn_json),
+                "bytes": len(defn_json.encode("utf-8")),
+                "sha256": hashlib.sha256(defn_json.encode("utf-8")).hexdigest(),
+            }
+
+        catalog_summary = {
+            "tool_count": len(ordered_tools),
+            "total_schema_tokens": tokenizer.count(catalog_json),
+            "total_schema_bytes": len(catalog_json.encode("utf-8")),
+            "catalog_sha256": hashlib.sha256(catalog_json.encode("utf-8")).hexdigest(),
+            "allowed_tool_definitions": allowed_defs,
+        }
+
+        scenario_reports: list[dict[str, Any]] = []
+        timing_scenarios: dict[str, dict[str, Any]] = {}
+        all_passed = True
+
+        for scenario in config.scenarios:
+            effective_budget = config.budgets.merged_with(scenario.budgets)
+            extract_fp = _sha256_canonical(scenario.extract.model_dump())
+            manifest_slice = {
+                str(size): _resolve_manifest_entry(manifest, scenario, size)
+                for size in scenario.sizes
+            }
+            assert_fp = _sha256_canonical(
+                {"spec": scenario.assertions.model_dump(), "manifest": manifest_slice}
+            )
+            size_rows: list[dict[str, Any]] = []
+            timing_sizes: dict[str, Any] = {}
+            previous_tokens: int | None = None
+
+            for size in scenario.sizes:
+                calls = _build_call_arguments(scenario, size)
+                canonical_args = canonical_json(calls[0] if len(calls) == 1 else calls)
+                arg_tokens = tokenizer.count(canonical_args)
+                manifest_entry = manifest_slice[str(size)]
+
+                # Unmeasured warmup runs still enforce timeout and response byte bounds.
+                for _ in range(config.workload.warmup_runs):
+                    for call_args in calls:
+                        with fail_after(config.workload.request_timeout_seconds):
+                            warm_res = await client.session.call_tool(scenario.tool, call_args)
+                        _measure_call_result(
+                            warm_res,
+                            config.workload.max_response_bytes,
+                            tokenizer,
+                            scenario.extract,
+                        )
+
+                trial_response_tokens: list[int] = []
+                trial_response_bytes: list[int] = []
+                trial_structured_tokens: list[int] = []
+                trial_structured_bytes: list[int] = []
+                trial_text_tokens: list[int] = []
+                trial_rt_ms: list[float] = []
+                trial_tok_ms: list[float] = []
+                trial_correct: list[bool] = []
+                trial_returned_counts: list[int] = []
+                trial_valid_counts: list[int] = []
+                trial_errors: list[list[str]] = []
+
+                for _ in range(config.workload.repetitions):
+                    rt_ns = 0
+                    tok_ns = 0
+                    sum_resp_tokens = 0
+                    sum_resp_bytes = 0
+                    sum_struct_tokens = 0
+                    sum_struct_bytes = 0
+                    sum_text_tokens = 0
+                    all_records: list[dict[str, Any]] = []
+                    page_records: list[list[dict[str, Any]]] = []
+                    combined_extract_errors: list[str] = []
+
+                    for call_args in calls:
+                        t0 = time.perf_counter_ns()
+                        with fail_after(config.workload.request_timeout_seconds):
+                            call_result = await client.session.call_tool(scenario.tool, call_args)
+                        rt_ns += time.perf_counter_ns() - t0
+
+                        t1 = time.perf_counter_ns()
+                        metrics, records, extract_errors = _measure_call_result(
+                            call_result,
+                            config.workload.max_response_bytes,
+                            tokenizer,
+                            scenario.extract,
+                        )
+                        tok_ns += time.perf_counter_ns() - t1
+
+                        sum_resp_tokens += metrics["response_tokens"]
+                        sum_resp_bytes += metrics["response_bytes"]
+                        sum_struct_tokens += metrics["structured_tokens"]
+                        sum_struct_bytes += metrics["structured_bytes"]
+                        sum_text_tokens += metrics["text_tokens"]
+                        page_records.append(records)
+                        all_records.extend(records)
+                        combined_extract_errors.extend(extract_errors)
+
+                    t2 = time.perf_counter_ns()
+                    outcome = evaluate_assertions(
+                        all_records,
+                        scenario.assertions,
+                        size=size,
+                        manifest_entry=manifest_entry,
+                        extract_errors=combined_extract_errors,
+                    )
+                    cross_errors = (
+                        evaluate_cross_page(
+                            page_records, scenario.assertions, manifest_entry=manifest_entry
+                        )
+                        if len(calls) > 1 or scenario.assertions.cross_page_unique
+                        else []
+                    )
+                    tok_ns += time.perf_counter_ns() - t2
+
+                    merged_errors = list(dict.fromkeys([*outcome.errors, *cross_errors]))
+                    is_correct = not merged_errors
+                    trial_response_tokens.append(sum_resp_tokens)
+                    trial_response_bytes.append(sum_resp_bytes)
+                    trial_structured_tokens.append(sum_struct_tokens)
+                    trial_structured_bytes.append(sum_struct_bytes)
+                    trial_text_tokens.append(sum_text_tokens)
+                    trial_rt_ms.append(rt_ns / 1_000_000.0)
+                    trial_tok_ms.append(tok_ns / 1_000_000.0)
+                    trial_correct.append(is_correct)
+                    trial_returned_counts.append(outcome.returned_record_count)
+                    trial_valid_counts.append(
+                        outcome.valid_record_count if is_correct else outcome.valid_record_count
+                    )
+                    trial_errors.append(merged_errors)
+
+                median_tokens = nearest_rank_int(trial_response_tokens, 50.0)
+                median_bytes = nearest_rank_int(trial_response_bytes, 50.0)
+                median_struct_tokens = nearest_rank_int(trial_structured_tokens, 50.0)
+                median_struct_bytes = nearest_rank_int(trial_structured_bytes, 50.0)
+                median_text_tokens = nearest_rank_int(trial_text_tokens, 50.0)
+                returned_count = nearest_rank_int(trial_returned_counts, 50.0)
+                valid_count = min(trial_valid_counts)
+                all_trials_correct = all(trial_correct)
+                combined_errors = list(dict.fromkeys(err for errs in trial_errors for err in errs))
+                deterministic = (
+                    len(set(trial_response_tokens)) == 1
+                    and len(set(trial_response_bytes)) == 1
+                    and len(set(trial_correct)) == 1
+                )
+                tokens_per_useful = (
+                    round(median_tokens / valid_count, 2)
+                    if all_trials_correct and valid_count > 0
+                    else None
+                )
+                budget_violations = _evaluate_absolute_budgets(
+                    median_tokens, tokens_per_useful, effective_budget
+                )
+                budget_passed = not budget_violations
+                failure_reasons: list[str] = []
+                if not all_trials_correct:
+                    failure_reasons.append("correctness")
+                if not budget_passed:
+                    failure_reasons.append("budget")
+                row_passed = not failure_reasons
+                all_passed = all_passed and row_passed
+
+                step_tokens = (
+                    median_tokens - previous_tokens if previous_tokens is not None else None
+                )
+                previous_tokens = median_tokens
+
+                size_rows.append(
+                    {
+                        "size": size,
+                        "call_count": len(calls),
+                        "canonical_arguments": canonical_args,
+                        "argument_tokens": arg_tokens,
+                        "response_tokens": median_tokens,
+                        "response_bytes": median_bytes,
+                        "structured_tokens": median_struct_tokens,
+                        "structured_bytes": median_struct_bytes,
+                        "text_tokens": median_text_tokens,
+                        "returned_record_count": returned_count,
+                        "valid_record_count": valid_count,
+                        "tokens_per_useful_result": tokens_per_useful,
+                        "step_tokens": step_tokens,
+                        "deterministic_across_trials": deterministic,
+                        "response_tokens_min": min(trial_response_tokens),
+                        "response_tokens_median": median_tokens,
+                        "response_tokens_max": max(trial_response_tokens),
+                        "sample_count": config.workload.repetitions,
+                        "warmup_runs": config.workload.warmup_runs,
+                        "correct": all_trials_correct,
+                        "errors": combined_errors,
+                        "budget_passed": budget_passed,
+                        "budget_violations": budget_violations,
+                        "failure_reasons": failure_reasons,
+                        "passed": row_passed,
+                    }
+                )
+                timing_sizes[str(size)] = {
+                    "sample_count": config.workload.repetitions,
+                    "round_trip_ms": summarize_timing(trial_rt_ms),
+                    "tokenization_ms": summarize_timing(trial_tok_ms),
+                }
+
+            scenario_reports.append(
+                {
+                    "name": scenario.name,
+                    "tool": scenario.tool,
+                    "sizes": list(scenario.sizes),
+                    "extract_fingerprint": extract_fp,
+                    "assert_fingerprint": assert_fp,
+                    "results": size_rows,
+                }
+            )
+            timing_scenarios[scenario.name] = timing_sizes
+
+        return {
+            "benchmark_version": BENCHMARK_VERSION,
+            "synthetic": config.synthetic,
+            "server_id": config.server_id,
+            "server_name": catalog.server_name,
+            "server_version": catalog.server_version,
+            "revision": config.revision,
+            "transport": config.server.transport,
+            "protocol_version": catalog.protocol_version,
+            "sdk_version": version("mcp"),
+            "mcpbudget_version": version("mcpbudget"),
+            "tokenizer": tokenizer.name,
+            "encoding": tokenizer.encoding,
+            "serialization": SERIALIZATION_ID,
+            "measurement": MEASUREMENT_ID,
+            "fixture_id": config.workload.fixture_id,
+            "fixture_fingerprint": fixture_fingerprint,
+            "allowed_tools": list(config.workload.allowed_tools),
+            "catalog": catalog_summary,
+            "scenarios": scenario_reports,
+            "passed": all_passed,
+            "timing": {
+                "clock": "time.perf_counter_ns",
+                "percentile_method": "nearest_rank",
+                "note": TIMING_METHOD_NOTE,
+                "startup_ms": round(startup_ms, 3),
+                "discovery_ms": round(discovery_ms, 3),
+                "scenarios": timing_scenarios,
+            },
+        }
+
+
+def run_suite(path: Path, *, allow_calls: bool, omit_timing: bool = False) -> dict[str, Any]:
+    """Execute a generalized workload suite against an explicitly configured MCP server."""
+    if not allow_calls:
+        raise InspectionError(
+            "config", "Active workload execution requires explicit --allow-calls."
+        )
+    config, manifest, fingerprint = load_suite_config(path)
+    tokenizer = Tiktoken(config.tokenizer)
+    try:
+        report = asyncio.run(_run_suite_async(config, manifest, fingerprint, tokenizer))
+    except Exception as exc:
+        exc = unwrap_exception(exc)
+        if isinstance(exc, InspectionError):
+            raise exc from None
+        if isinstance(exc, TimeoutError):
+            raise InspectionError(
+                "timeout", "Workload operation exceeded configured timeout."
+            ) from None
+        raise InspectionError(
+            "workload", "Workload execution failed. Check server configuration and protocol."
+        ) from None
+    if omit_timing:
+        report.pop("timing", None)
+    return report
+
+
+class _ToolDefSummary(_Strict):
+    tokens: Count
+    bytes: Count
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class _CatalogSummary(_Strict):
+    tool_count: Count
+    total_schema_tokens: Count
+    total_schema_bytes: Count
+    catalog_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    allowed_tool_definitions: dict[str, _ToolDefSummary]
+
+
+class _SizeResult(_Strict):
+    size: int = Field(ge=1)
+    call_count: int = Field(ge=1)
+    canonical_arguments: str
+    argument_tokens: Count
+    response_tokens: Count
+    response_bytes: Count
+    structured_tokens: Count
+    structured_bytes: Count
+    text_tokens: Count
+    returned_record_count: Count
+    valid_record_count: Count
+    tokens_per_useful_result: float | None = Field(default=None, ge=0)
+    step_tokens: int | None = None
+    deterministic_across_trials: bool
+    response_tokens_min: Count
+    response_tokens_median: Count
+    response_tokens_max: Count
+    sample_count: int = Field(ge=1)
+    warmup_runs: int = Field(ge=0)
+    correct: bool
+    errors: list[str]
+    budget_passed: bool
+    budget_violations: list[str]
+    failure_reasons: list[str]
+    passed: bool
+
+
+class _ScenarioReport(_Strict):
+    name: Label
+    tool: str = Field(min_length=1)
+    sizes: list[int] = Field(min_length=1)
+    extract_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    assert_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    results: list[_SizeResult]
+
+
+class WorkloadBaseline(_Strict):
+    benchmark_version: int = Field(ge=1, le=1)
+    synthetic: bool
+    server_id: Label
+    server_name: str | None = None
+    server_version: str | None = None
+    revision: Label | None = None
+    transport: Literal["stdio", "streamable_http"]
+    protocol_version: str = Field(min_length=1)
+    sdk_version: str = Field(min_length=1)
+    mcpbudget_version: str = Field(min_length=1)
+    tokenizer: str = Field(min_length=1)
+    encoding: str = Field(min_length=1)
+    serialization: str = Field(min_length=1)
+    measurement: str = Field(min_length=1)
+    fixture_id: Label
+    fixture_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    allowed_tools: list[str] = Field(min_length=1)
+    catalog: _CatalogSummary
+    scenarios: list[_ScenarioReport] = Field(min_length=1)
+    passed: bool
+    timing: dict[str, Any] | None = None
+
+
+def read_workload_baseline(path: Path) -> WorkloadBaseline:
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_FILE_BYTES + 1)
+        if len(raw) > MAX_FILE_BYTES:
+            raise InspectionError("baseline", "Workload baseline exceeds 32 MiB.")
+        data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_json_pairs,
+            parse_constant=_reject_json_constant,
+        )
+        if isinstance(data, dict):
+            for key, expected in (
+                ("benchmark_version", BENCHMARK_VERSION),
+                ("serialization", SERIALIZATION_ID),
+                ("measurement", MEASUREMENT_ID),
+            ):
+                if key in data and type(data[key]) is type(expected) and data[key] != expected:
+                    raise InspectionError(
+                        "incompatible",
+                        f"Unsupported {key}. Expected {expected}. Regenerate the baseline.",
+                    )
+        return WorkloadBaseline.model_validate(data)
+    except InspectionError:
+        raise
+    except OSError:
+        raise InspectionError(
+            "baseline", "Cannot read workload baseline. Check path and permissions."
+        ) from None
+    except (ValueError, RecursionError, OverflowError):
+        raise InspectionError(
+            "baseline", "Invalid workload baseline JSON. Check schema and required fields."
+        ) from None
+
+
+def write_workload_baseline(
+    path: Path, report: dict[str, Any], *, omit_timing: bool = False
+) -> None:
+    payload = {key: val for key, val in report.items() if not (omit_timing and key == "timing")}
+    raw = (canonical_json(payload) + "\n").encode("utf-8")
+    if len(raw) > MAX_FILE_BYTES:
+        raise InspectionError("baseline", "Workload baseline exceeds 32 MiB.")
+    try:
+        stream = tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=".mcpbudget-", suffix=".tmp", delete=False
+        )
+        temp = Path(stream.name)
+        try:
+            with stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+    except OSError:
+        raise InspectionError(
+            "baseline", "Cannot write workload baseline. Check directory and permissions."
+        ) from None
+
+
+def ensure_workloads_compatible(baseline: WorkloadBaseline, current: WorkloadBaseline) -> None:
+    """Reject incompatible workload comparisons while allowing server revisions to differ."""
+    for key in (
+        "benchmark_version",
+        "server_id",
+        "fixture_id",
+        "fixture_fingerprint",
+        "transport",
+        "tokenizer",
+        "encoding",
+        "serialization",
+        "measurement",
+    ):
+        if getattr(baseline, key) != getattr(current, key):
+            raise InspectionError(
+                "incompatible",
+                f"Workload baselines differ in {key}. Regenerate with matching settings.",
+            )
+    if baseline.server_name and current.server_name and baseline.server_name != current.server_name:
+        raise InspectionError("incompatible", "Workload baselines identify different server names.")
+    if len(baseline.scenarios) != len(current.scenarios):
+        raise InspectionError("incompatible", "Workload baselines define different scenario sets.")
+    for base_sc, cur_sc in zip(baseline.scenarios, current.scenarios, strict=True):
+        if (
+            base_sc.name != cur_sc.name
+            or base_sc.tool != cur_sc.tool
+            or base_sc.sizes != cur_sc.sizes
+            or base_sc.extract_fingerprint != cur_sc.extract_fingerprint
+            or base_sc.assert_fingerprint != cur_sc.assert_fingerprint
+        ):
+            raise InspectionError(
+                "incompatible",
+                f"Scenario '{base_sc.name}' differs in tool, sizes, extract, or assertions.",
+            )
+        for base_row, cur_row in zip(base_sc.results, cur_sc.results, strict=True):
+            if (
+                base_row.size != cur_row.size
+                or base_row.canonical_arguments != cur_row.canonical_arguments
+            ):
+                raise InspectionError(
+                    "incompatible",
+                    f"Scenario '{base_sc.name}' size {base_row.size} has different arguments.",
+                )
+
+
+def compare_workloads(
+    baseline: WorkloadBaseline,
+    current: WorkloadBaseline,
+    *,
+    default_budget: WorkloadBudget | None = None,
+    scenario_budgets: dict[str, WorkloadBudget] | None = None,
+    enforce_budgets: bool = False,
+) -> dict[str, Any]:
+    """Compare two compatible workload runs across revisions, ignoring volatile timing."""
+    ensure_workloads_compatible(baseline, current)
+    base_budget = default_budget or WorkloadBudget()
+    per_scenario = scenario_budgets or {}
+
+    catalog_delta = current.catalog.total_schema_tokens - baseline.catalog.total_schema_tokens
+    catalog_percent = (
+        round(catalog_delta * 100.0 / baseline.catalog.total_schema_tokens, 2)
+        if baseline.catalog.total_schema_tokens
+        else None
+    )
+
+    compared_scenarios: list[dict[str, Any]] = []
+    all_passed = True
+
+    for base_sc, cur_sc in zip(baseline.scenarios, current.scenarios, strict=True):
+        eff_budget = base_budget.merged_with(per_scenario.get(base_sc.name))
+        rows: list[dict[str, Any]] = []
+        for base_row, cur_row in zip(base_sc.results, cur_sc.results, strict=True):
+            delta_tokens = cur_row.response_tokens - base_row.response_tokens
+            delta_percent = (
+                round(delta_tokens * 100.0 / base_row.response_tokens, 2)
+                if base_row.response_tokens
+                else None
+            )
+            delta_bytes = cur_row.response_bytes - base_row.response_bytes
+            delta_per_useful = (
+                round(cur_row.tokens_per_useful_result - base_row.tokens_per_useful_result, 2)
+                if cur_row.tokens_per_useful_result is not None
+                and base_row.tokens_per_useful_result is not None
+                else None
+            )
+            budget_violations = (
+                _evaluate_relative_budgets(
+                    base_row.response_tokens,
+                    cur_row.response_tokens,
+                    cur_row.tokens_per_useful_result,
+                    eff_budget,
+                )
+                if enforce_budgets
+                else []
+            )
+            budget_passed = not budget_violations
+            failure_reasons: list[str] = []
+            if not cur_row.correct:
+                failure_reasons.append("correctness")
+            if enforce_budgets and not budget_passed:
+                failure_reasons.append("budget")
+            row_passed = not failure_reasons
+            if enforce_budgets:
+                all_passed = all_passed and row_passed
+            rows.append(
+                {
+                    "size": cur_row.size,
+                    "baseline_tokens": base_row.response_tokens,
+                    "current_tokens": cur_row.response_tokens,
+                    "delta_tokens": delta_tokens,
+                    "delta_percent": delta_percent,
+                    "baseline_bytes": base_row.response_bytes,
+                    "current_bytes": cur_row.response_bytes,
+                    "delta_bytes": delta_bytes,
+                    "baseline_tokens_per_useful_result": base_row.tokens_per_useful_result,
+                    "current_tokens_per_useful_result": cur_row.tokens_per_useful_result,
+                    "delta_tokens_per_useful_result": delta_per_useful,
+                    "baseline_correct": base_row.correct,
+                    "current_correct": cur_row.correct,
+                    "valid_record_count": cur_row.valid_record_count,
+                    "returned_record_count": cur_row.returned_record_count,
+                    "errors": list(cur_row.errors),
+                    "budget_passed": budget_passed,
+                    "budget_violations": budget_violations,
+                    "failure_reasons": failure_reasons,
+                    "passed": row_passed,
+                }
+            )
+        compared_scenarios.append(
+            {
+                "name": base_sc.name,
+                "tool": base_sc.tool,
+                "results": rows,
+            }
+        )
+
+    return {
+        "benchmark_version": BENCHMARK_VERSION,
+        "server_id": baseline.server_id,
+        "fixture_id": baseline.fixture_id,
+        "fixture_fingerprint": baseline.fixture_fingerprint,
+        "encoding": baseline.encoding,
+        "baseline_revision": baseline.revision or baseline.server_version,
+        "current_revision": current.revision or current.server_version,
+        "baseline_server_version": baseline.server_version,
+        "current_server_version": current.server_version,
+        "baseline_synthetic": baseline.synthetic,
+        "current_synthetic": current.synthetic,
+        "catalog": {
+            "baseline_tokens": baseline.catalog.total_schema_tokens,
+            "current_tokens": current.catalog.total_schema_tokens,
+            "delta_tokens": catalog_delta,
+            "delta_percent": catalog_percent,
+            "identical": baseline.catalog.catalog_sha256 == current.catalog.catalog_sha256,
+        },
+        "scenarios": compared_scenarios,
+        "passed": all_passed if enforce_budgets else True,
+    }
+
+
+def render_suite_run(report: dict[str, Any]) -> str:
+    label = "synthetic" if report.get("synthetic") else "measured"
+    lines = [
+        f"MCPBudget workload ({label}) | {report['server_id']} | "
+        f"fixture={report['fixture_id']} | {report['encoding']} estimated tokens",
+        f"Catalog: {report['catalog']['tool_count']} tools, "
+        f"{report['catalog']['total_schema_tokens']} estimated tokens "
+        f"({report['catalog']['total_schema_bytes']} bytes)",
+        "Scenario                 Tool                      Size  Rows   Bytes"
+        "  Tokens  Per row  Check",
+    ]
+    for scenario in report["scenarios"]:
+        for row in scenario["results"]:
+            if row["passed"]:
+                status = "pass"
+            else:
+                parts: list[str] = []
+                if row["errors"]:
+                    parts.append(", ".join(row["errors"]))
+                if row["budget_violations"]:
+                    parts.append(", ".join(row["budget_violations"]))
+                status = "FAIL " + ("; ".join(parts) or "failed")
+            per_row = row["tokens_per_useful_result"]
+            lines.append(
+                f"{scenario['name'][:24]:24} {scenario['tool'][:25]:25} "
+                f"{row['size']:>4} {row['valid_record_count']:>5} "
+                f"{row['response_bytes']:>7} {row['response_tokens']:>7} "
+                f"{per_row if per_row is not None else '-':>8}  {status}"
+            )
+    return "\n".join(lines)
+
+
+def render_suite_comparison(report: dict[str, Any], *, checking: bool) -> str:
+    lines = [
+        f"MCPBudget workload diff | {report['server_id']} | "
+        f"fixture={report['fixture_id']} | {report['encoding']} estimated tokens",
+        f"Revisions: {report['baseline_revision'] or '-'} -> {report['current_revision'] or '-'} | "
+        f"Catalog: {report['catalog']['baseline_tokens']} -> {report['catalog']['current_tokens']} "
+        f"({report['catalog']['delta_tokens']:+d})",
+        "Scenario                 Size  BaseTok  CurTok    Delta    Change  PerRow  Status",
+    ]
+    for scenario in report["scenarios"]:
+        for row in scenario["results"]:
+            pct = (
+                f"{row['delta_percent']:>+7.2f}%" if row["delta_percent"] is not None else "    n/a"
+            )
+            per_row = row["current_tokens_per_useful_result"]
+            if row["passed"]:
+                status = "pass"
+            else:
+                parts = []
+                if row["errors"]:
+                    parts.append("correctness:" + ",".join(row["errors"]))
+                if row["budget_violations"]:
+                    parts.append("budget:" + ",".join(row["budget_violations"]))
+                status = "FAIL " + "; ".join(parts)
+            lines.append(
+                f"{scenario['name'][:24]:24} {row['size']:>4} "
+                f"{row['baseline_tokens']:>8} {row['current_tokens']:>7} "
+                f"{row['delta_tokens']:>+8d} {pct} "
+                f"{per_row if per_row is not None else '-':>7}  {status}"
+            )
+    if checking:
+        lines.append(
+            "PASS  All workload correctness and budget policies satisfied."
+            if report["passed"]
+            else "FAIL  Workload regression detected."
+        )
+    return "\n".join(lines)
+
+
+SUITE_CSV_COLUMNS = (
+    "synthetic",
+    "server_id",
+    "server_version",
+    "revision",
+    "fixture_id",
+    "fixture_fingerprint",
+    "encoding",
+    "catalog_tokens",
+    "scenario",
+    "tool",
+    "size",
+    "call_count",
+    "argument_tokens",
+    "response_bytes",
+    "response_tokens",
+    "structured_bytes",
+    "structured_tokens",
+    "text_tokens",
+    "returned_record_count",
+    "valid_record_count",
+    "tokens_per_useful_result",
+    "step_tokens",
+    "sample_count",
+    "deterministic_across_trials",
+    "round_trip_p50_ms",
+    "round_trip_p95_ms",
+    "tokenization_p50_ms",
+    "correct",
+    "budget_passed",
+    "passed",
+    "failure_reasons",
+    "errors",
+    "budget_violations",
+)
+
+
+def render_suite_csv(report: dict[str, Any]) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(SUITE_CSV_COLUMNS)
+    timing_scenarios = (report.get("timing") or {}).get("scenarios", {})
+    for scenario in report["scenarios"]:
+        sc_timings = timing_scenarios.get(scenario["name"], {})
+        for row in scenario["results"]:
+            size_timing = sc_timings.get(str(row["size"]), {})
+            rt = size_timing.get("round_trip_ms") or {}
+            tok = size_timing.get("tokenization_ms") or {}
+            writer.writerow(
+                [
+                    "true" if report.get("synthetic") else "false",
+                    report["server_id"],
+                    report.get("server_version") or "",
+                    report.get("revision") or "",
+                    report["fixture_id"],
+                    report["fixture_fingerprint"],
+                    report["encoding"],
+                    report["catalog"]["total_schema_tokens"],
+                    scenario["name"],
+                    scenario["tool"],
+                    row["size"],
+                    row["call_count"],
+                    row["argument_tokens"],
+                    row["response_bytes"],
+                    row["response_tokens"],
+                    row["structured_bytes"],
+                    row["structured_tokens"],
+                    row["text_tokens"],
+                    row["returned_record_count"],
+                    row["valid_record_count"],
+                    ""
+                    if row["tokens_per_useful_result"] is None
+                    else row["tokens_per_useful_result"],
+                    "" if row["step_tokens"] is None else row["step_tokens"],
+                    row["sample_count"],
+                    "true" if row["deterministic_across_trials"] else "false",
+                    "" if "p50" not in rt else rt["p50"],
+                    "" if "p95" not in rt else rt["p95"],
+                    "" if "p50" not in tok else tok["p50"],
+                    "true" if row["correct"] else "false",
+                    "true" if row["budget_passed"] else "false",
+                    "true" if row["passed"] else "false",
+                    ";".join(row["failure_reasons"]),
+                    ";".join(row["errors"]),
+                    ";".join(row["budget_violations"]),
+                ]
+            )
+    return buffer.getvalue()
+
+
+def write_suite_csv(path: Path, report: dict[str, Any]) -> None:
+    raw = render_suite_csv(report).encode("utf-8")
+    try:
+        stream = tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=".mcpbudget-", suffix=".tmp", delete=False
+        )
+        temp = Path(stream.name)
+        try:
+            with stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+    except OSError:
+        raise InspectionError(
+            "workload", "Cannot write workload CSV. Check directory and permissions."
+        ) from None
