@@ -17,9 +17,11 @@ MCPBudget enforces **both** token budgets and explicit declarative correctness a
 
 ## Quickstart (under 5 minutes)
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (or `pip install .` in a fresh virtual environment):
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (or install from source in a fresh virtual environment with `pip install .`):
 
 ```sh
+git clone https://github.com/jaguar41k/mcpbudget.git
+cd mcpbudget
 uv sync --locked
 
 # 1. Discovery-only catalog inspection and budget check (never calls tools)
@@ -108,4 +110,4 @@ All three bundled synthetic search revisions expose identical **106-token** cata
 
 * [User Guide & Reference](docs/guide.md) — installation, CLI, TOML schema, assertions, baselines, CI, troubleshooting
 * [Filesystem Server Benchmark](benchmarks/filesystem/README.md) & [Methodology](benchmarks/filesystem/methodology.md)
-* [Architecture Decisions](docs/architecture.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Project Status](PROJECT_STATUS.md) · [MIT License](LICENSE)
+* [Architecture Decisions](docs/architecture.md) · [Security Policy](SECURITY.md) · [Security Audit](docs/security-audit.md) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Project Status](PROJECT_STATUS.md) · [MIT License](LICENSE)

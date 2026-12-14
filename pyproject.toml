@@ -45,6 +45,13 @@ dependencies = [
 [project.scripts]
 mcpbudget = "mcpbudget.cli:app"
 
+[project.urls]
+Homepage = "https://github.com/jaguar41k/mcpbudget"
+Repository = "https://github.com/jaguar41k/mcpbudget"
+Documentation = "https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md"
+Issues = "https://github.com/jaguar41k/mcpbudget/issues"
+Changelog = "https://github.com/jaguar41k/mcpbudget/blob/main/CHANGELOG.md"
+
 [dependency-groups]
 dev = [
   "mypy>=2.4,<3",

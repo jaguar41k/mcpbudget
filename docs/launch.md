@@ -14,35 +14,16 @@ Status: **Prepared locally only.** Nothing in this document has been published, 
 
 ---
 
-## 2. GitHub v0.1.0 release notes draft
+## 2. GitHub v0.1.0 release notes
 
-```markdown
-## MCPBudget v0.1.0
+Final copy-paste / `gh release create --notes-file` release notes are maintained in [docs/release-notes-v0.1.0.md](release-notes-v0.1.0.md). Keep both files aligned before tagging `v0.1.0`.
 
-MCPBudget is an open-source CLI and regression testing framework for measuring Model Context Protocol (MCP) tool definitions and parameterized tool responses alongside declarative correctness assertions — without requiring an LLM or paid API.
-
-**Core principle:** Reducing context consumption is only an improvement if the required information is preserved.
-
-### Highlights
-
-* **Discovery-only catalog inspection & regression gates (`inspect`, `snapshot`, `diff`, `check`):**
-  * Connects via official MCP Python SDK (`mcp 2.3.0`) over stdio or Streamable HTTP without invoking any discovered tool.
-  * Deterministic v1 snapshots with SHA-256 definition fingerprints (catching equal-token schema changes), privacy-preserving defaults (raw definitions omitted unless `--include-definitions`), atomic writes, and strict baseline compatibility checks.
-  * Catalog and per-tool policies (`total_schema_tokens`, `tool_tokens`, `max_growth_tokens`, exact rational `max_growth_percent`, `allow_additions`, `allow_removals`, zero-baseline handling) with clean `0 / 1 / 2` exit codes and `--json` output.
-* **Generalized correctness-aware workload engine (`workload run`, `workload diff`, `workload check`):**
-  * Runs parameterized scenarios across explicitly allowlisted tools (`--allow-calls` required) with deterministic local manifests (`fixture_fingerprint`), repeated trials, warmups, separated monotonic timing (`startup_ms`, `discovery_ms`, `round_trip_ms`, `tokenization_ms`), nearest-rank percentiles, and CSV/JSON export.
-  * Non-executable declarative extraction adapters (`structured_json`, `text_json` with recursive tree flattening, `text_lines`) and assertions (exact count, required fields, duplicate detection, ordered/unordered IDs, exact records, cross-page uniqueness & completeness).
-  * Distinguishes `correctness` failures from `budget` violations so cheaper-but-incomplete responses fail CI.
-* **First isolated real-world benchmark (`benchmarks/filesystem/`):**
-  * Validated pinned upstream `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) in hardened `--network=none`, `--read-only`, non-root Docker containers across `1–500` files, 52-char filenames, and 3-level nested trees (35/35 assertions passed across 5 trials).
-  * Measured exact catalog growth (`+52.87%` from `2026.8.31` -> `2.4.3`), `-37.53%` catalog reduction with upstream `--read-only`, dual `content` + `structuredContent` wire duplication (`2.46×` raw text on `directory_tree@500`), and a local experimental compact-tree variant (`synthetic=true`) cutting `directory_tree@500` serialized response tokens from `27,027` to `14,026` (`-48.10%`; raw text `-45.44%`) while passing all tree correctness assertions.
-
-### Important caveats
-
-* Token counts are deterministic local `tiktoken` serialization estimates (`o200k_base` / `cl100k_base`), not provider billing figures.
-* Different MCP clients forward different views (`content[].text`, `structuredContent`, or complete `CallToolResult`).
-* `mcp 2.3.0` buffers stdio lines and `application/json` HTTP responses before post-decode byte checks run; isolate unfamiliar external MCP servers inside containers with memory, CPU, PID, and network limits (see `SECURITY.md`).
-```
+Summary of key points included in [docs/release-notes-v0.1.0.md](release-notes-v0.1.0.md):
+* Discovery-only catalog inspection, snapshots, diffs, and budget gates (`inspect`, `snapshot`, `diff`, `check`) with `0 / 1 / 2` exit codes.
+* Generalized correctness-aware workload engine (`workload run`, `workload diff`, `workload check`) with non-executable declarative extraction adapters and assertions.
+* Isolated real-world Filesystem Server benchmark (`benchmarks/filesystem/`) separating unmodified upstream releases (`2026.8.31`, `2.4.3`, `2.4.3 --read-only`) from the local experimental compact-tree variant (`synthetic = true`).
+* Pre-release security audit and hardening (`docs/security-audit.md`: 7 security fixes, 9 regression tests, 157 tests across Python 3.11–3.14, 0 Bandit issues, 0 `pip-audit` vulnerabilities, 0 Gitleaks leaks).
+* Clear installation from source / GitHub Release wheel & sdist (warning users not to install unrelated `mcp-budget` on PyPI), plus accurate caveats on estimated tokens, client forwarding views, and OS/container memory bounds on **both** the MCPBudget client process and external server containers.
 
 ---
 
@@ -65,9 +46,9 @@ MCPBudget is an open-source CLI and regression testing framework for measuring M
 > - Upstream returns the full listing in both `content[0].text` and `structuredContent.content`. For `directory_tree` on 500 flat files, raw text is `11,002` tokens, escaped `structuredContent` is `13,506`, and the serialized `CallToolResult` is `27,027` (`3.00×` more than `list_directory`'s `9,021` for the same 500 filenames).
 > - A clearly labeled local experimental 1-line patch removing 2-space indentation in `directory_tree` (`JSON.stringify(treeData, null, 2)` -> `JSON.stringify(treeData)`) cut serialized `CallToolResult` tokens from `27,027` to `14,026` (`-48.10%`; raw text `-45.44%`, `11,002 -> 6,003`) while passing 100% of tree correctness assertions.
 >
-> Caveats: these are local serialized token estimates (not provider billing), different AI clients forward different response views, and MCPBudget requires container isolation for untrusted servers because the official MCP SDK buffers single messages prior to post-decode byte limits.
+> Caveats: these are local serialized token estimates (not provider billing), different AI clients forward different response views, and for untrusted servers you must enforce OS/container memory and network limits on both the external server and the MCPBudget client process because the official MCP SDK buffers single messages prior to post-decode byte limits.
 >
-> Repo + one-command Docker reproduction script (`./benchmarks/filesystem/reproduce.sh`): `<GITHUB_REPO_URL>`
+> Repo + one-command Docker reproduction script (`./benchmarks/filesystem/reproduce.sh`): https://github.com/jaguar41k/mcpbudget
 >
 > Would love critical feedback on the assertion model, measurement boundary, and which real MCP server workloads would actually earn a place in your CI.
 
@@ -94,7 +75,7 @@ MCPBudget is an open-source CLI and regression testing framework for measuring M
 >
 > Everything is reproducible locally via `./benchmarks/filesystem/reproduce.sh` (synthetic fixtures only, never touches host files). Honest limitations (estimated serialized tokens vs. provider billing, client projection differences, post-decode SDK buffering) are documented in `SECURITY.md` and `benchmarks/filesystem/methodology.md`.
 >
-> Link: `<GITHUB_REPO_URL>`
+> Link: https://github.com/jaguar41k/mcpbudget
 
 ---
 
@@ -146,7 +127,7 @@ Check each repository's contribution guidelines and category eligibility before 
 Principle: **Lead with reproducible fixes and open technical value, never cold promotional spam.**
 
 1. **Stage 1 — Public release & self-verification (Week 1):**
-   * Push to GitHub, verify Ubuntu/macOS/Windows CI green, publish `v0.1.0` GitHub Release (and PyPI once package naming is resolved), and enable GitHub Private Vulnerability Reporting.
+   * Verify Ubuntu/macOS/Windows GitHub Actions CI green on `https://github.com/jaguar41k/mcpbudget`, enable GitHub Private Vulnerability Reporting, publish the `v0.1.0` GitHub Release (with `.whl`, `.tar.gz`, and `SHA256SUMS`), and resolve the PyPI distribution name collision with existing `mcp-budget` before any PyPI publish.
 2. **Stage 2 — Single technical write-up (Week 1–2):**
    * Publish one Show HN post and one technical `r/mcp` thread linking directly to `benchmarks/filesystem/README.md` and `reproduce.sh`. Ask specifically for independent reproductions and feedback on false positives/negatives.
 3. **Stage 3 — One upstream contribution (Week 2–3, with owner approval):**

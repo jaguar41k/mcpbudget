@@ -7,11 +7,13 @@ Complete documentation for installing, configuring, running, and troubleshooting
 Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (recommended for reproducible lockfile installs):
 
 ```sh
+git clone https://github.com/jaguar41k/mcpbudget.git
+cd mcpbudget
 uv sync --locked
 uv run --locked mcpbudget --version
 ```
 
-Or install from a built wheel or source archive into any fresh virtual environment:
+Or install from source, a built wheel (`.whl`), or a source archive (`.tar.gz`) into a fresh virtual environment:
 
 ```sh
 python -m venv .venv
@@ -221,7 +223,7 @@ See [benchmarks/filesystem/README.md](../benchmarks/filesystem/README.md) and [b
 
 ## 10. Security boundaries & known limitations
 
-* **No built-in sandbox:** Always isolate unfamiliar external MCP servers inside `--network=none`, `--read-only`, non-root containers with memory/CPU/PID limits and read-only synthetic fixtures. See [SECURITY.md](../SECURITY.md).
+* **No built-in sandbox:** Always isolate unfamiliar external MCP servers inside `--network=none`, `--read-only`, non-root containers with memory/CPU/PID limits and read-only synthetic fixtures. See [SECURITY.md](../SECURITY.md) and [docs/security-audit.md](security-audit.md).
 * **Post-decode SDK buffering (`mcp 2.3.0`):** `stdio_client` and `streamable_http` (`application/json`) buffer messages before MCPBudget's `4 MiB` catalog limit or `max_response_bytes` limit runs. Post-decode byte checks do not prevent pre-decode memory exhaustion in the MCPBudget client process; isolating only the server container is not enough—apply OS/container memory and runtime limits to the MCPBudget client process itself for unfamiliar servers.
 * **Estimated serialized tokens != provider usage:** Counts measure canonical serialized JSON (`o200k_base` or `cl100k_base`), not provider billing or client-specific prompt projections.
 * **Correctness != general semantic equivalence:** Assertions verify only the declared fixture contract.

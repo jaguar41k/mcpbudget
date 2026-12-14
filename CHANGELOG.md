@@ -2,10 +2,12 @@
 
 ## 0.1.0 — Release preparation (untagged locally)
 
-### M4 release engineering & documentation
-* Prepared `0.1.0` package metadata (PEP 621 keywords/classifiers, PEP 639 MIT license metadata, expanded sdist `source-include`) and added `mcpbudget --version` / `-V`.
+### M4 release engineering, security hardening & documentation
+* Prepared `0.1.0` package metadata (PEP 621 keywords/classifiers, final GitHub `[project.urls]`, PEP 639 MIT license metadata, expanded sdist `source-include`) and added `mcpbudget --version` / `-V`.
+* Completed an independent pre-release security audit ([docs/security-audit.md](docs/security-audit.md)): confined `fixture_manifest` inside the config directory (blocking path traversal and symlink escapes), enforced `Identifier` validation on `WorkloadBaseline` metadata/errors (blocking ANSI/OSC/CI log injection), added `1 MiB` bounded TOML loading (`read_toml_file`), neutralized CSV formula prefixes, digest-pinned `node:22-alpine` in the benchmark harness, added URL/size bounds and `-o`/`--csv` collision checks, switched `generate_chart.py` to `html.escape`, and added 9 targeted security regression tests (`157` tests total).
+* Clarified in [SECURITY.md](SECURITY.md) and [docs/security-audit.md](docs/security-audit.md) that mitigating `mcp 2.3.0` pre-decode buffering requires OS/cgroup memory bounds on the MCPBudget client process itself (not only on the external server container), and documented the non-exhaustive scope of in-process Python network-interception tests.
 * Expanded cross-platform GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) across Ubuntu, macOS, and Windows (Python 3.11–3.14), adding clean-environment wheel & sdist installation smoke tests and SHA-256-pinned Gitleaks secret scanning.
-* Added GitHub issue templates, PR template, updated [SECURITY.md](SECURITY.md) with GitHub Private Vulnerability Reporting process, complete [docs/guide.md](docs/guide.md), [docs/launch.md](docs/launch.md), and data-generated SVG benchmark chart ([benchmarks/filesystem/chart.svg](benchmarks/filesystem/chart.svg)).
+* Added GitHub issue templates, PR template, updated [SECURITY.md](SECURITY.md) with GitHub Private Vulnerability Reporting links, complete [docs/guide.md](docs/guide.md), [docs/launch.md](docs/launch.md), [docs/release-notes-v0.1.0.md](docs/release-notes-v0.1.0.md), and data-generated SVG benchmark chart ([benchmarks/filesystem/chart.svg](benchmarks/filesystem/chart.svg)).
 * Sanitized local personal paths from tracked documentation and clarified dual-representation client forwarding caveats in [benchmarks/filesystem/methodology.md](benchmarks/filesystem/methodology.md).
 
 ### M3 generalized workload engine & first real-world validation

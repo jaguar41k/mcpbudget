@@ -47,7 +47,7 @@ Discovery over stdio still executes the specified program, and Streamable HTTP s
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 
-Once hosted on GitHub, report vulnerabilities privately through **GitHub Private Vulnerability Reporting** (`Security` tab -> `Advisories` -> `Report a vulnerability` on the project repository).
+Report vulnerabilities privately through **GitHub Private Vulnerability Reporting** on the project repository (`Security` tab -> `Advisories` -> `Report a vulnerability`, or directly at `https://github.com/jaguar41k/mcpbudget/security/advisories/new`).
 
 Include:
 
@@ -57,4 +57,4 @@ Include:
 
 Never include real credentials, private tool names, private URLs, or unredacted server logs in reports.
 
-> **Maintainer pre-launch action:** Immediately after creating the public GitHub repository, enable **Private vulnerability reporting** under `Settings -> Code security -> Private vulnerability reporting` (or add a dedicated security contact email in this file before public announcement).
+> **Maintainer pre-launch check:** Before making the repository public or announcing `v0.1.0`, confirm **Private vulnerability reporting** is enabled under `Settings -> Code security -> Private vulnerability reporting` on `https://github.com/jaguar41k/mcpbudget` (or add a dedicated security contact email in this file before public announcement).
