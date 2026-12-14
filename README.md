@@ -6,6 +6,12 @@ MCPBudget is an open-source CLI and regression testing framework for Model Conte
 
 ![MCPBudget Filesystem Server Benchmark](https://raw.githubusercontent.com/jaguar41k/mcpbudget/main/benchmarks/filesystem/chart.svg)
 
+> **Workload correctness warning for 0.1.0**
+>
+> Authentic old results can contain false PASS flags even with unchanged inputs.
+> Regenerate both sides with 0.1.1 and invalidate CI caches. See
+> [migration and negative control](docs/workload-migration.md).
+
 ## Why correctness-aware context testing?
 
 Catalog-only token counters miss two real MCP failure modes:
@@ -20,8 +26,8 @@ MCPBudget enforces **both** token budgets and explicit declarative correctness a
 Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); it installs the **`mcpbudget`** CLI command and **`mcpbudget`** Python package.
 
 ```sh
-# Install from PyPI (once v0.1.0 is published)
-python -m pip install mcpbudget-cli
+# After the verified replacement is published
+python -m pip install "mcpbudget-cli==0.1.1"
 mcpbudget --version
 ```
 
@@ -79,7 +85,7 @@ Exit codes: `0` pass, `1` correctness or budget regression, `2` configuration, c
 
 ### 1. Real-world isolated benchmark: MCP Reference Filesystem Server
 
-We measured pinned upstream releases of `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) plus a clearly labeled local experimental modification (`experimental-2.4.3-compact-tree`, `synthetic = true`) inside hardened `--network=none`, `--read-only`, non-root Docker containers on deterministic read-only synthetic fixtures (`1–500` files, short & 52-char filenames, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions = 175 measured trials per revision). All 35/35 cells passed all configured assertions with identical byte/token metrics across trials (historical `v0.1.0` artifacts recorded metric stability; `v0.1.1+` additionally verifies canonical serialized response-content digest stability in memory).
+We measured pinned upstream releases of `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) plus a clearly labeled local experimental modification (`experimental-2.4.3-compact-tree`, `synthetic = true`) inside hardened `--network=none`, `--read-only`, non-root Docker containers on deterministic read-only synthetic fixtures (`1–500` files, short & 52-char filenames, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions = 175 measured trials per revision). The original runner reported 35/35 successful cells with stable byte/token metrics. These historical flags cannot establish format 2 correctness (historical `v0.1.0` artifacts recorded metric stability; `v0.1.1+` additionally verifies canonical serialized response-content digest stability in memory).
 
 Full data, provenance, methodology, and one-command Docker reproduction (`./benchmarks/filesystem/reproduce.sh`) live in [benchmarks/filesystem/](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md).
 

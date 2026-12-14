@@ -5,7 +5,11 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BENCH_DIR="$ROOT_DIR/benchmarks/filesystem"
+SOURCE_DIR="$ROOT_DIR/benchmarks/filesystem"
+# Preserve the historical reports, chart and manifest, even on a failed run.
+BENCH_DIR="$(mktemp -d "$SOURCE_DIR/run-v2.XXXXXXXX")"
+cp "$SOURCE_DIR"/generate_*.py "$SOURCE_DIR"/workload*.toml "$SOURCE_DIR"/Dockerfile.* "$BENCH_DIR/"
+echo "New measurements in $BENCH_DIR"
 cd "$ROOT_DIR"
 
 FIXTURE_VOL="mcpbudget-fs-fixtures-$$-$(date +%s)"

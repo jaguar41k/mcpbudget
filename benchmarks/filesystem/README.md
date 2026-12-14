@@ -1,5 +1,10 @@
 # MCP Reference Filesystem Server — Correctness-Aware Response Scaling Benchmark
 
+> **Historical measurements.** The committed JSON, CSV and chart were produced
+> under format 1. Their old correctness flags cannot support a format 2 gate.
+> [Regenerate both sides](../../docs/workload-migration.md) before reuse.
+> The runner writes each new measurement into its own run-v2 directory.
+
 Real-world validation of MCPBudget against pinned upstream releases of the official MCP Reference Filesystem Server (`@modelcontextprotocol/server-filesystem` from [`modelcontextprotocol/servers`](https://github.com/modelcontextprotocol/servers), `src/filesystem`), executed inside hardened non-root Docker containers with network disabled and read-only synthetic fixtures.
 
 ![MCPBudget Filesystem Server Benchmark](chart.svg)

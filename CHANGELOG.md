@@ -2,6 +2,14 @@
 
 ## 0.1.1 — Urgent correctness recovery hotfix (untagged locally)
 
+**Breaking change for workload evidence.** [Regenerate both sides and invalidate CI caches](docs/workload-migration.md).
+Format 2 versions assertion and extraction semantics together. It validates
+per-trial aggregates, absolute run policy, required counts and sampling settings.
+Ambiguous prefixes, contradictory manifests and unsupported arguments fail
+preflight. Undefined cost fails a configured per-record limit. Informational
+diffs return null verdicts. New output names reserve equivalent case and
+Unicode spellings conservatively.
+
 Corrective release branched from published `v0.1.0` (`f9b51d9`) addressing correctness, artifact integrity, file-safety, CSV, and documentation defects identified in an independent audit (C1–C4, C6, C10–C15):
 
 * **Stale offline contract detection (C1):** Added a single deterministic `WorkloadExecutionPlan` (`build_workload_plan` / `ensure_artifact_matches_plan`) shared by live `workload run` and offline/live `workload check`. Offline checks validate both `--baseline` and `--current` against the current TOML configuration (scenario names, tools, sizes, call arguments, pagination overlays, extraction/assertion fingerprints, fixture fingerprint, encoding, serialization, and measurement), returning exit `2` (`incompatible`) on stale contracts while continuing to allow intentional budget-only policy changes. Live `workload check` validates `--baseline` against the plan before spawning any server.

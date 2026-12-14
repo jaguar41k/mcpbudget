@@ -2,13 +2,15 @@
 
 Complete documentation for installing, configuring, running, and troubleshooting MCPBudget `0.1.1`.
 
+Read the [mandatory workload migration and CI controls](workload-migration.md) before upgrading.
+
 ## 1. Installation
 
 Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); installing it provides the **`mcpbudget`** CLI command and **`mcpbudget`** Python import namespace.
 
 ```sh
-# Install from PyPI (once v0.1.0 is published)
-python -m pip install mcpbudget-cli
+# After the verified replacement is published
+python -m pip install "mcpbudget-cli==0.1.1"
 mcpbudget --version
 ```
 
@@ -191,7 +193,23 @@ Assertion fields under `[scenarios.assert]`:
 * Optional secondary checks (`[[scenarios.checks]]`) evaluate additional `extract` + `assert` contracts on the same tool response (e.g., validating both `entities` and `relations` on a graph response).
 * Optional `require_text_structured_equivalence = true` (default `false`) opts into verifying that `content[].text` parses as strict JSON equal to `structuredContent`; it is never forced universally so tools with intentionally distinct text summaries and structured payloads remain supported.
 
+Selected manifest entries must be nonempty. Inline and manifest constraints
+apply together. Duplicated definitions must agree, including list order.
+Omit unused constraints. Null is allowed within expected records.
+Explicit counts, size checks and lengths of ID and record lists must agree.
+Use disjoint nonblank tag and ignore prefixes. Per-row rules alone permit
+an empty list. Require a count or expected IDs to enforce completeness.
+
 **Numeric and identifier comparison semantics:**
+* Comparisons and hashes use decoded JSON values. Integer zero includes -0.
+  Float values use finite binary64. For example, 1.00000000000000001 and 1.0
+  decode identically. Underflow may yield signed zero. Integers remain exact
+  within decoder limits. Float budget limits use the shortest round-trip
+  decimal representation of the decoded value. Arbitrary decimal precision
+  and original SDK wire spelling are unavailable. Duplicate keys are rejected
+  in JSON parsed here. Earlier SDK decoding may have already lost information.
+  Workload arguments, expected JSON values and decoded response channels
+  have a depth limit of 64.
 * Field comparisons are strictly type-aware and recursive: `bool`, `int`, `float`, `str`, `null`, `list`, and `dict` are distinct types (`true != 1`, `false != 0`, `1 != 1.0`, `-0.0 != 0.0`).
 * Record identifiers extracted via `id_field` accept non-empty strings (compared by exact Unicode code points with no implicit NFC/NFD normalization or trimming) and exact integers (excluding `bool` and `float`), which canonicalize to base-10 strings for ID matching and uniqueness checks (`1` and `"1"` collide under `unique_ids = true`). Field values in `exact_records` and `expected_values` remain strictly type-aware without integer-to-string coercion.
 
@@ -204,7 +222,7 @@ Assertion fields under `[scenarios.assert]`:
 ## 6. Baselines & compatibility validation
 
 * **Catalog snapshots (`snapshot_version = 1`):** Compare compatible snapshots on `server_id`, `fixture_id`, `protocol_version`, `transport`, `tokenizer`, `encoding`, `serialization`, `measurement`, `sdk_version`, and differing non-null `server_name`. Equal-token schema edits are detected via per-tool `sha256` digests (`status = "changed"`).
-* **Workload baselines (`benchmark_version = 1`):** Live runs and offline `workload check` share a single deterministic `WorkloadExecutionPlan`. Offline checks validate **both** `--baseline` and `--current` against the current TOML configuration across `benchmark_version`, `server_id`, `fixture_id`, `fixture_fingerprint`, `transport`, `encoding`, `serialization`, `measurement`, and per-scenario `name`, `tool`, `sizes`, `call_count`, `canonical_arguments` (including pagination overlays), `extract_fingerprint`, and `assert_fingerprint`. Changing assertions, extractors, arguments, sizes, or scenario names while reusing older artifacts fails closed with exit `2` (`incompatible`) instead of inheriting a stale `PASS`. Intentional budget-only policy changes remain compatible with recorded measurements.
+* **Workload baselines (`benchmark_version = 2`):** Live runs and offline `workload check` share a single deterministic `WorkloadExecutionPlan`. Offline checks validate **both** `--baseline` and `--current` against the current TOML configuration across `benchmark_version`, `server_id`, `fixture_id`, `fixture_fingerprint`, `transport`, allowed tools, repetitions, warmups, tokenizer version, `encoding`, `serialization`, `measurement`, and per-scenario `name`, `tool`, `sizes`, `call_count`, `canonical_arguments` (including pagination overlays), `extract_fingerprint`, and `assert_fingerprint`. Changing assertions, extractors, arguments, sizes, or scenario names while reusing older artifacts fails closed with exit `2` (`incompatible`) instead of inheriting a stale `PASS`. Intentional budget-only policy changes remain compatible with recorded measurements.
 * **Artifact integrity & trust boundary:** `read_workload_baseline` enforces 1:1 size-to-result invariants, unique scenario names, strict numeric ranges, finite nonnegative timing statistics, and consistent pass/correctness/error flags (malformed artifacts return exit `2` with structured JSON error). Structural validation does not cryptographically authenticate externally supplied artifacts.
 * **Configured arguments in workload JSON:** Workload JSON artifacts store configured `canonical_arguments` for contract verification even though raw responses are omitted; use synthetic, non-sensitive arguments only.
 * **Trial stability vs. median budgeting:** `deterministic_across_trials` requires both identical byte/token metrics (`size_stable_across_trials`) and identical in-memory SHA-256 digests of canonical serialized responses (`content_stable_across_trials`). Budgets evaluate the nearest-rank median (`response_tokens_median`), not worst-case trials, and evaluate `max_tokens_per_useful_result` on exact unrounded rational ratios (`Fraction`).
@@ -212,7 +230,7 @@ Assertion fields under `[scenarios.assert]`:
 ## 7. Regression policies
 
 * **Catalog budgets:** `total_schema_tokens`, `tool_tokens`, `max_growth_tokens`, `max_growth_percent`, `allow_additions`, `allow_removals`, and `[budgets.tools.<name>]` overrides. Positive growth from a zero baseline has `percent = null` and violates any finite `max_growth_percent`. Unmatched tool overrides fail with exit `2`.
-* **Workload budgets:** `max_response_tokens`, `max_growth_tokens`, `max_growth_percent`, and `max_tokens_per_useful_result` (optional per-scenario `[scenarios.budgets]` overrides). Every failure explicitly separates `failure_reasons` into `"correctness"` and/or `"budget"`; a cheaper response that drops or duplicates required records always fails with exit `1`.
+* **Workload budgets:** `max_response_tokens`, `max_growth_tokens`, `max_growth_percent`, and `max_tokens_per_useful_result` (optional per-scenario `[scenarios.budgets]` overrides). Check reports distinguish `"baseline_correctness"`, `"correctness"` and `"budget"`; a cheaper response that drops or duplicates required records always fails with exit `1`.
 
 ## 8. GitHub Actions integration
 

@@ -14,3 +14,4 @@ workload-report.json
 workload-report.csv
 benchmarks/filesystem/.fixtures/
 .venv-ci/
+benchmarks/filesystem/run-v2.*/
