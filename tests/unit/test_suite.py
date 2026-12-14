@@ -123,7 +123,36 @@ def _baseline_payload(**overrides: Any) -> dict[str, Any]:
             }
         ],
         "passed": True,
-        "timing": {"clock": "time.perf_counter_ns", "startup_ms": 10.0},
+        "timing": {
+            "clock": "time.perf_counter_ns",
+            "percentile_method": "nearest_rank",
+            "note": "Test timing metadata.",
+            "startup_ms": 10.0,
+            "discovery_ms": 2.0,
+            "scenarios": {
+                "basic": {
+                    "10": {
+                        "sample_count": 3,
+                        "round_trip_ms": {
+                            "sample_count": 3,
+                            "min": 1.0,
+                            "p50": 1.0,
+                            "p95": 1.0,
+                            "max": 1.0,
+                            "samples": [1.0, 1.0, 1.0],
+                        },
+                        "tokenization_ms": {
+                            "sample_count": 3,
+                            "min": 0.5,
+                            "p50": 0.5,
+                            "p95": 0.5,
+                            "max": 0.5,
+                            "samples": [0.5, 0.5, 0.5],
+                        },
+                    }
+                }
+            },
+        },
     }
     base.update(overrides)
     return base
@@ -221,9 +250,9 @@ def test_baseline_atomic_write_omit_timing_and_strict_read(tmp_path: Path) -> No
 
 def test_cross_revision_comparison_allows_version_change_and_rejects_incompatibilities() -> None:
     base = WorkloadBaseline.model_validate(_baseline_payload())
-    upgraded = WorkloadBaseline.model_validate(
-        _baseline_payload(server_version="2.0.0", revision="rev-2", timing={"startup_ms": 999.0})
-    )
+    upgraded_payload = _baseline_payload(server_version="2.0.0", revision="rev-2")
+    upgraded_payload["timing"]["startup_ms"] = 999.0
+    upgraded = WorkloadBaseline.model_validate(upgraded_payload)
     diff = compare_workloads(
         base,
         upgraded,
@@ -253,8 +282,12 @@ def test_comparison_distinguishes_budget_and_correctness_regressions() -> None:
     base = WorkloadBaseline.model_validate(_baseline_payload())
 
     inflated_payload = _baseline_payload(server_version="2.0.0")
-    inflated_payload["scenarios"][0]["results"][0]["response_tokens"] = 250
-    inflated_payload["scenarios"][0]["results"][0]["tokens_per_useful_result"] = 25.0
+    inf_row_data = inflated_payload["scenarios"][0]["results"][0]
+    inf_row_data["response_tokens"] = 250
+    inf_row_data["response_tokens_min"] = 250
+    inf_row_data["response_tokens_median"] = 250
+    inf_row_data["response_tokens_max"] = 250
+    inf_row_data["tokens_per_useful_result"] = 25.0
     inflated = WorkloadBaseline.model_validate(inflated_payload)
     inf_cmp = compare_workloads(
         base,
@@ -270,12 +303,17 @@ def test_comparison_distinguishes_budget_and_correctness_regressions() -> None:
     assert inf_row["budget_violations"] == ["max_growth_percent"]
 
     # Cheaper but incorrect must still fail with correctness reason.
-    broken_payload = _baseline_payload(server_version="2.0.0")
+    broken_payload = _baseline_payload(server_version="2.0.0", passed=False)
     broken_row = broken_payload["scenarios"][0]["results"][0]
     broken_row["response_tokens"] = 150
+    broken_row["response_tokens_min"] = 150
+    broken_row["response_tokens_median"] = 150
+    broken_row["response_tokens_max"] = 150
     broken_row["tokens_per_useful_result"] = None
     broken_row["correct"] = False
     broken_row["errors"] = ["count", "ids_or_order"]
+    broken_row["failure_reasons"] = ["correctness"]
+    broken_row["passed"] = False
     broken = WorkloadBaseline.model_validate(broken_payload)
     brk_cmp = compare_workloads(
         base,

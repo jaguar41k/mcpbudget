@@ -2,14 +2,13 @@
 
 import hashlib
 import json
-import os
-import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from ._io import atomic_write_bytes
 from .config import Config, Count, Label
 from .inspection import MAX_CATALOG_BYTES, canonical_json, measure
 from .models import Catalog, InspectionError, safe_identifier
@@ -174,20 +173,9 @@ def write_snapshot(path: Path, snapshot: Snapshot) -> None:
     raw = (canonical_json(snapshot.payload()) + "\n").encode()
     if len(raw) > MAX_FILE_BYTES:
         raise InspectionError("snapshot", "Snapshot exceeds 32 MiB.")
-    try:
-        stream = tempfile.NamedTemporaryFile(
-            dir=path.parent, prefix=".mcpbudget-", suffix=".tmp", delete=False
-        )
-        temp = Path(stream.name)
-        try:
-            with stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
-    except OSError:
-        raise InspectionError(
-            "snapshot", "Cannot write snapshot. Check the output directory and permissions."
-        ) from None
+    atomic_write_bytes(
+        path,
+        raw,
+        error_code="snapshot",
+        error_message="Cannot write snapshot. Check the output directory and permissions.",
+    )

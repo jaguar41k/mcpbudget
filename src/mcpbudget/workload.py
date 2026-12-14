@@ -6,7 +6,6 @@ import hashlib
 import io
 import os
 import sys
-import tempfile
 from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
@@ -18,10 +17,12 @@ from mcp.types import CallToolResult
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import package_version
+from ._io import atomic_write_bytes
 from ._search_server import REVISIONS
 from .config import Count, TokenizerConfig, read_toml_file
 from .inspection import canonical_json
 from .models import InspectionError, unwrap_exception
+from .suite import _safe_csv_text
 from .tokenizers import Tiktoken, Tokenizer
 from .transports import _list_tools
 
@@ -319,12 +320,12 @@ def render_csv(report: dict[str, Any]) -> str:
             writer.writerow(
                 [
                     "true" if report.get("synthetic") else "false",
-                    fixture,
-                    encoding,
+                    _safe_csv_text(str(fixture)),
+                    _safe_csv_text(str(encoding)),
                     catalog["tokens"],
-                    catalog["sha256"],
+                    _safe_csv_text(str(catalog["sha256"])),
                     scenario["limit"],
-                    revision,
+                    _safe_csv_text(str(revision)),
                     row["result_count"],
                     scenario["argument_tokens"],
                     row["response_bytes"],
@@ -341,9 +342,9 @@ def render_csv(report: dict[str, Any]) -> str:
                     "true" if row["correct"] else "false",
                     "true" if row["budget_passed"] else "false",
                     "true" if row["passed"] else "false",
-                    ";".join(row["failure_reasons"]),
-                    ";".join(row["errors"]),
-                    ";".join(row["budget_violations"]),
+                    _safe_csv_text(";".join(row["failure_reasons"])),
+                    _safe_csv_text(";".join(row["errors"])),
+                    _safe_csv_text(";".join(row["budget_violations"])),
                 ]
             )
     return buffer.getvalue()
@@ -352,20 +353,9 @@ def render_csv(report: dict[str, Any]) -> str:
 def write_csv(path: Path, report: dict[str, Any]) -> None:
     """Atomically write benchmark CSV output to disk."""
     raw = render_csv(report).encode("utf-8")
-    try:
-        stream = tempfile.NamedTemporaryFile(
-            dir=path.parent, prefix=".mcpbudget-", suffix=".tmp", delete=False
-        )
-        temp = Path(stream.name)
-        try:
-            with stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
-    except OSError:
-        raise InspectionError(
-            "workload", "Cannot write benchmark CSV. Check the output directory and permissions."
-        ) from None
+    atomic_write_bytes(
+        path,
+        raw,
+        error_code="workload",
+        error_message="Cannot write benchmark CSV. Check the output directory and permissions.",
+    )

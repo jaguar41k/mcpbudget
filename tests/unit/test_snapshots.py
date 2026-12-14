@@ -66,7 +66,7 @@ def test_failed_atomic_write_leaves_original_and_no_tempfile(
     def fail(*args: object) -> None:
         raise OSError("PRIVATE")
 
-    monkeypatch.setattr(f"mcpbudget.snapshots.os.{operation}", fail)
+    monkeypatch.setattr(f"mcpbudget._io.os.{operation}", fail)
     with pytest.raises(InspectionError) as error:
         write_snapshot(path, snapshot)
     assert "PRIVATE" not in str(error.value)
