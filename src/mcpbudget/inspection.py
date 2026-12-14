@@ -4,6 +4,7 @@ import json
 from importlib.metadata import version
 from typing import Any
 
+from . import package_version
 from .models import Catalog, InspectionError, Report, ToolEstimate, safe_identifier
 from .tokenizers import Tokenizer
 
@@ -62,7 +63,7 @@ def measure(catalog: Catalog, tokenizer: Tokenizer, *, server_id: str, transport
             tokenizer=tokenizer.name,
             encoding=tokenizer.encoding,
             sdk_version=version("mcp"),
-            mcpbudget_version=version("mcpbudget"),
+            mcpbudget_version=package_version(),
             tool_count=len(ordered),
             total_schema_tokens=tokenizer.count(payload),
             total_schema_bytes=size,

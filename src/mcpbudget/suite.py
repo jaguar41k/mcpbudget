@@ -28,6 +28,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from . import package_version
 from .assertions import (
     AssertionSpec,
     ExtractConfig,
@@ -694,7 +695,7 @@ async def _run_connected_suite(
             "transport": config.server.transport,
             "protocol_version": catalog.protocol_version,
             "sdk_version": version("mcp"),
-            "mcpbudget_version": version("mcpbudget"),
+            "mcpbudget_version": package_version(),
             "tokenizer": tokenizer.name,
             "encoding": tokenizer.encoding,
             "serialization": SERIALIZATION_ID,

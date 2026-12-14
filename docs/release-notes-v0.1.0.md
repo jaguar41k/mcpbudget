@@ -23,7 +23,24 @@ MCPBudget is an open-source CLI and regression testing framework for measuring M
 
 ## Installation
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (recommended) or `pip`:
+Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); it installs the **`mcpbudget`** CLI command and **`mcpbudget`** Python package.
+
+```sh
+# Install from PyPI (once published)
+python -m pip install mcpbudget-cli
+mcpbudget --version
+```
+
+Or install directly from the wheel (`mcpbudget_cli-0.1.0-py3-none-any.whl`) or source distribution (`mcpbudget_cli-0.1.0.tar.gz`) attached to this GitHub release into a fresh virtual environment:
+
+```sh
+python -m venv .venv
+source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install mcpbudget_cli-0.1.0-py3-none-any.whl
+mcpbudget --version
+```
+
+Or run the bundled examples and benchmark suite from source with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 git clone https://github.com/jaguar41k/mcpbudget.git
@@ -31,17 +48,6 @@ cd mcpbudget
 uv sync --locked
 uv run --locked mcpbudget --version
 ```
-
-Or install directly from the wheel (`.whl`) or source distribution (`.tar.gz`) attached to this GitHub release into a fresh virtual environment:
-
-```sh
-python -m venv .venv
-source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install mcpbudget-0.1.0-py3-none-any.whl
-mcpbudget --version
-```
-
-> **PyPI note:** `v0.1.0` is distributed via GitHub source and release artifacts first while PyPI distribution naming is finalized (an unrelated `mcp-budget` package already exists on PyPI and collides under Warehouse's ultranormalization rule). Do not install `mcp-budget` expecting MCPBudget.
 
 ## Important caveats & security boundaries
 

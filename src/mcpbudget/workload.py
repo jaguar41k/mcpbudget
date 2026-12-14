@@ -17,6 +17,7 @@ from mcp import Client, StdioServerParameters, stdio_client
 from mcp.types import CallToolResult
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from . import package_version
 from ._search_server import REVISIONS
 from .config import Count, TokenizerConfig, read_toml_file
 from .inspection import canonical_json
@@ -193,7 +194,7 @@ async def _experiment(
         "tokenizer": tokenizer.name,
         "encoding": tokenizer.encoding,
         "sdk_version": version("mcp"),
-        "mcpbudget_version": version("mcpbudget"),
+        "mcpbudget_version": package_version(),
         "serialization": "sdk-call-result-no-meta-v1",
         "measurement": "estimated_serialized_json",
         "catalogs": catalogs,

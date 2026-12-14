@@ -6,12 +6,14 @@ import os
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from importlib.metadata import entry_points, metadata, version
 from pathlib import Path
 from threading import Thread
 from typing import Any
 
 import pytest
 
+from mcpbudget import DISTRIBUTION_NAME, package_version
 from mcpbudget.config import StdioServer
 from mcpbudget.transports import discover
 
@@ -51,9 +53,16 @@ def inspect_server(tmp_path: Path, server: str, *, error: str | None = None) -> 
 
 
 def test_version_flag_outputs_package_version() -> None:
+    assert DISTRIBUTION_NAME == "mcpbudget-cli"
+    dist_meta = metadata(DISTRIBUTION_NAME)
+    assert dist_meta["Name"] == "mcpbudget-cli"
+    assert package_version() == version(DISTRIBUTION_NAME)
+    cli_eps = entry_points(group="console_scripts", name="mcpbudget")
+    assert any(ep.value == "mcpbudget.cli:app" for ep in cli_eps)
+
     run = subprocess.run([CLI, "--version"], capture_output=True, encoding="utf-8", timeout=15)
     assert run.returncode == 0, (run.stdout, run.stderr)
-    assert run.stdout.strip().startswith("mcpbudget ")
+    assert run.stdout.strip() == f"mcpbudget {package_version()}"
     assert run.stderr == ""
 
 

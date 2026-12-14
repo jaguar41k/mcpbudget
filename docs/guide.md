@@ -4,7 +4,15 @@ Complete documentation for installing, configuring, running, and troubleshooting
 
 ## 1. Installation
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (recommended for reproducible lockfile installs):
+Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); installing it provides the **`mcpbudget`** CLI command and **`mcpbudget`** Python import namespace.
+
+```sh
+# Install from PyPI (once v0.1.0 is published)
+python -m pip install mcpbudget-cli
+mcpbudget --version
+```
+
+For reproducible lockfile installs from source with [uv](https://docs.astral.sh/uv/) (including the bundled examples and benchmark harness):
 
 ```sh
 git clone https://github.com/jaguar41k/mcpbudget.git
@@ -13,7 +21,7 @@ uv sync --locked
 uv run --locked mcpbudget --version
 ```
 
-Or install from source, a built wheel (`.whl`), or a source archive (`.tar.gz`) into a fresh virtual environment:
+Or install from source, a built wheel (`mcpbudget_cli-0.1.0-py3-none-any.whl`), or a source archive (`mcpbudget_cli-0.1.0.tar.gz`) into a fresh virtual environment:
 
 ```sh
 python -m venv .venv

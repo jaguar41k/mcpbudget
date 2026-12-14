@@ -7,7 +7,6 @@ import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
-from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Annotated
 
@@ -16,7 +15,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from . import suite, workload
+from . import package_version, suite, workload
 from .config import Config, load_config
 from .inspection import measure
 from .models import InspectionError, Report
@@ -37,7 +36,7 @@ app.add_typer(workload_app, name="workload")
 
 def _print_version(show: bool) -> None:
     if show:
-        typer.echo(f"mcpbudget {package_version('mcpbudget')}")
+        typer.echo(f"mcpbudget {package_version()}")
         raise typer.Exit(0)
 
 

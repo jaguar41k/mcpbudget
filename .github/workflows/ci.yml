@@ -69,7 +69,10 @@ jobs:
           from pathlib import Path
 
           for kind, pattern in (("wheel", "*.whl"), ("sdist", "*.tar.gz")):
-              artifact = next(Path("dist").glob(pattern))
+              matches = sorted(Path("dist").glob(pattern))
+              assert len(matches) == 1, matches
+              artifact = matches[0]
+              assert artifact.name.startswith("mcpbudget_cli-"), artifact.name
               venv_dir = Path(f".venv-smoke-{kind}")
               subprocess.run(["uv", "venv", "--clear", str(venv_dir), "--python", sys.executable], check=True)
               bin_dir = venv_dir / ("Scripts" if os.name == "nt" else "bin")
@@ -77,6 +80,11 @@ jobs:
               cli_exe = bin_dir / ("mcpbudget.exe" if os.name == "nt" else "mcpbudget")
               subprocess.run(["uv", "pip", "install", "--python", str(py_exe), str(artifact)], check=True)
               env = {**os.environ, "PATH": f"{bin_dir.resolve()}{os.pathsep}{os.environ.get('PATH', '')}"}
+              subprocess.run(
+                  [str(py_exe), "-c", "import mcpbudget; assert mcpbudget.DISTRIBUTION_NAME == 'mcpbudget-cli'"],
+                  check=True,
+                  env=env,
+              )
               ver = subprocess.run([str(cli_exe), "--version"], check=True, capture_output=True, text=True, env=env)
               assert ver.stdout.strip().startswith("mcpbudget "), ver.stdout
               subprocess.run([str(cli_exe), "--help"], check=True, capture_output=True, text=True, env=env)

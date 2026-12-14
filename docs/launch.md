@@ -23,7 +23,7 @@ Summary of key points included in [docs/release-notes-v0.1.0.md](release-notes-v
 * Generalized correctness-aware workload engine (`workload run`, `workload diff`, `workload check`) with non-executable declarative extraction adapters and assertions.
 * Isolated real-world Filesystem Server benchmark (`benchmarks/filesystem/`) separating unmodified upstream releases (`2026.8.31`, `2.4.3`, `2.4.3 --read-only`) from the local experimental compact-tree variant (`synthetic = true`).
 * Pre-release security audit and hardening (`docs/security-audit.md`: 7 security fixes, 9 regression tests, 157 tests across Python 3.11–3.14, 0 Bandit issues, 0 `pip-audit` vulnerabilities, 0 Gitleaks leaks).
-* Clear installation from source / GitHub Release wheel & sdist (warning users not to install unrelated `mcp-budget` on PyPI), plus accurate caveats on estimated tokens, client forwarding views, and OS/container memory bounds on **both** the MCPBudget client process and external server containers.
+* Clear installation via PyPI distribution `mcpbudget-cli` (providing the `mcpbudget` CLI and Python namespace, distinct from unrelated `mcp-budget`), GitHub Release wheel/sdist, or source, plus accurate caveats on estimated tokens, client forwarding views, and OS/container memory bounds on **both** the MCPBudget client process and external server containers.
 
 ---
 
@@ -127,7 +127,7 @@ Check each repository's contribution guidelines and category eligibility before 
 Principle: **Lead with reproducible fixes and open technical value, never cold promotional spam.**
 
 1. **Stage 1 — Public release & self-verification (Week 1):**
-   * Verify Ubuntu/macOS/Windows GitHub Actions CI green on `https://github.com/jaguar41k/mcpbudget`, enable GitHub Private Vulnerability Reporting, publish the `v0.1.0` GitHub Release (with `.whl`, `.tar.gz`, and `SHA256SUMS`), and resolve the PyPI distribution name collision with existing `mcp-budget` before any PyPI publish.
+   * Verify Ubuntu/macOS/Windows GitHub Actions CI green on `https://github.com/jaguar41k/mcpbudget`, enable GitHub Private Vulnerability Reporting, publish the `v0.1.0` GitHub Release (with `mcpbudget_cli-0.1.0-py3-none-any.whl`, `mcpbudget_cli-0.1.0.tar.gz`, and `SHA256SUMS`), configure the pending PyPI Trusted Publisher for `mcpbudget-cli`, and manually trigger `.github/workflows/publish-pypi.yml`.
 2. **Stage 2 — Single technical write-up (Week 1–2):**
    * Publish one Show HN post and one technical `r/mcp` thread linking directly to `benchmarks/filesystem/README.md` and `reproduce.sh`. Ask specifically for independent reproductions and feedback on false positives/negatives.
 3. **Stage 3 — One upstream contribution (Week 2–3, with owner approval):**

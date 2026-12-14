@@ -4,7 +4,7 @@
 
 MCPBudget is an open-source CLI and regression testing framework for Model Context Protocol (MCP) servers. It audits tool definition footprints, runs parameterized workloads against explicitly configured MCP servers, validates declarative record completeness and correctness assertions, and gates CI regressions using local `tiktoken` estimates — with no LLM calls or paid APIs.
 
-![MCPBudget Filesystem Server Benchmark](benchmarks/filesystem/chart.svg)
+![MCPBudget Filesystem Server Benchmark](https://raw.githubusercontent.com/jaguar41k/mcpbudget/main/benchmarks/filesystem/chart.svg)
 
 ## Why correctness-aware context testing?
 
@@ -15,9 +15,17 @@ Catalog-only token counters miss two real MCP failure modes:
 
 MCPBudget enforces **both** token budgets and explicit declarative correctness assertions (`count`, `required_fields`, `duplicates`, ordered/unordered `expected_ids`, `exact_records`, nested tree `path`/`parent`/`depth`, and cross-page completeness) with clean `0 / 1 / 2` CI exit codes.
 
-## Quickstart (under 5 minutes)
+## Installation & Quickstart (under 5 minutes)
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (or install from source in a fresh virtual environment with `pip install .`):
+Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); it installs the **`mcpbudget`** CLI command and **`mcpbudget`** Python package.
+
+```sh
+# Install from PyPI (once v0.1.0 is published)
+python -m pip install mcpbudget-cli
+mcpbudget --version
+```
+
+Or run the bundled examples and benchmark harness directly from source with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 git clone https://github.com/jaguar41k/mcpbudget.git
@@ -49,7 +57,7 @@ uv run --locked mcpbudget workload check -c workload.toml --baseline baseline.js
 
 ## Enforce budgets in CI
 
-From [.github/workflows/context-budget.yml](.github/workflows/context-budget.yml):
+From [.github/workflows/context-budget.yml](https://github.com/jaguar41k/mcpbudget/blob/main/.github/workflows/context-budget.yml):
 
 ```yaml
 - name: Compare catalog with reviewed baseline
@@ -73,7 +81,7 @@ Exit codes: `0` pass, `1` correctness or budget regression, `2` configuration, c
 
 We measured pinned upstream releases of `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, and `2.4.3 --read-only`) plus a clearly labeled local experimental modification (`experimental-2.4.3-compact-tree`, `synthetic = true`) inside hardened `--network=none`, `--read-only`, non-root Docker containers on deterministic read-only synthetic fixtures (`1–500` files, short & 52-char filenames, and 3-level nested trees; 35 scenario-size cells × 5 measured repetitions = 175 trials per revision). All 35/35 cells passed all configured assertions and were 100% deterministic across trials.
 
-Full data, provenance, methodology, and one-command Docker reproduction (`./benchmarks/filesystem/reproduce.sh`) live in [benchmarks/filesystem/](benchmarks/filesystem/README.md).
+Full data, provenance, methodology, and one-command Docker reproduction (`./benchmarks/filesystem/reproduce.sh`) live in [benchmarks/filesystem/](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md).
 
 | Finding (500-file fixture unless noted, `o200k_base` estimated serialized tokens) | Upstream `2.4.3` | Comparison target | Delta | Assertions |
 | --- | ---: | ---: | ---: | --- |
@@ -92,7 +100,7 @@ Full data, provenance, methodology, and one-command Docker reproduction (`./benc
 
 ### 2. Synthetic regression experiment (`examples/workload.toml`)
 
-All three bundled synthetic search revisions expose identical **106-token** catalogs (`o200k_base`). At `limit = 100` (explicitly labeled synthetic data in [examples/workload-results.json](examples/workload-results.json) & [workload-results.csv](examples/workload-results.csv)):
+All three bundled synthetic search revisions expose identical **106-token** catalogs (`o200k_base`). At `limit = 100` (explicitly labeled synthetic data in [examples/workload-results.json](https://github.com/jaguar41k/mcpbudget/blob/main/examples/workload-results.json) & [workload-results.csv](https://github.com/jaguar41k/mcpbudget/blob/main/examples/workload-results.csv)):
 
 | Revision | Catalog tokens | Response tokens | Returned records | Tokens / useful result | Outcome |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -104,10 +112,10 @@ All three bundled synthetic search revisions expose identical **106-token** cata
 
 * `inspect`, `snapshot`, `diff`, and `check` are discovery-only and never invoke discovered tools.
 * Active tool calls (`benchmark`, `workload run`, live `workload check`) require both `--allow-calls` and an explicit `allowed_tools` allowlist.
-* **MCPBudget does not safely execute arbitrary untrusted MCP servers without external isolation.** Because the official MCP Python SDK (`mcp 2.3.0`) buffers stdio lines and `application/json` HTTP bodies before MCPBudget's byte limits run, post-decode size checks do not prevent pre-decode memory exhaustion in the MCPBudget client process. Run external MCP servers in restricted containers (`--network=none --read-only --user=65534:65534 --cap-drop=ALL --security-opt=no-new-privileges --memory=256m --cpus=1 --pids-limit=64` with read-only synthetic fixtures) **and** apply OS/container memory and runtime limits to the MCPBudget client process itself when evaluating unfamiliar servers. See [SECURITY.md](SECURITY.md).
+* **MCPBudget does not safely execute arbitrary untrusted MCP servers without external isolation.** Because the official MCP Python SDK (`mcp 2.3.0`) buffers stdio lines and `application/json` HTTP bodies before MCPBudget's byte limits run, post-decode size checks do not prevent pre-decode memory exhaustion in the MCPBudget client process. Run external MCP servers in restricted containers (`--network=none --read-only --user=65534:65534 --cap-drop=ALL --security-opt=no-new-privileges --memory=256m --cpus=1 --pids-limit=64` with read-only synthetic fixtures) **and** apply OS/container memory and runtime limits to the MCPBudget client process itself when evaluating unfamiliar servers. See [SECURITY.md](https://github.com/jaguar41k/mcpbudget/blob/main/SECURITY.md).
 
 ## Documentation
 
-* [User Guide & Reference](docs/guide.md) — installation, CLI, TOML schema, assertions, baselines, CI, troubleshooting
-* [Filesystem Server Benchmark](benchmarks/filesystem/README.md) & [Methodology](benchmarks/filesystem/methodology.md)
-* [Architecture Decisions](docs/architecture.md) · [Security Policy](SECURITY.md) · [Security Audit](docs/security-audit.md) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Project Status](PROJECT_STATUS.md) · [MIT License](LICENSE)
+* [User Guide & Reference](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md) — installation, CLI, TOML schema, assertions, baselines, CI, troubleshooting
+* [Filesystem Server Benchmark](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md) & [Methodology](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/methodology.md)
+* [Architecture Decisions](https://github.com/jaguar41k/mcpbudget/blob/main/docs/architecture.md) · [Security Policy](https://github.com/jaguar41k/mcpbudget/blob/main/SECURITY.md) · [Security Audit](https://github.com/jaguar41k/mcpbudget/blob/main/docs/security-audit.md) · [Contributing](https://github.com/jaguar41k/mcpbudget/blob/main/CONTRIBUTING.md) · [Roadmap](https://github.com/jaguar41k/mcpbudget/blob/main/ROADMAP.md) · [Changelog](https://github.com/jaguar41k/mcpbudget/blob/main/CHANGELOG.md) · [Project Status](https://github.com/jaguar41k/mcpbudget/blob/main/PROJECT_STATUS.md) · [MIT License](https://github.com/jaguar41k/mcpbudget/blob/main/LICENSE)

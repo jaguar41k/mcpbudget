@@ -1,0 +1,133 @@
+name: Publish to PyPI
+
+# Manual publication only. Never runs automatically on pushes, PRs, or tags.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: "Exact release version to publish (must match pyproject.toml, e.g. 0.1.0)"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build and verify mcpbudget-cli distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+
+      - name: Verify package name and expected version
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          uv run --no-project python - <<'PY'
+          import os, tomllib
+          from pathlib import Path
+
+          expected = os.environ["EXPECTED_VERSION"].strip()
+          data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          project = data["project"]
+          assert project["name"] == "mcpbudget-cli", f"Unexpected package name: {project['name']!r}"
+          assert project["version"] == expected, (
+              f"pyproject.toml version {project['version']!r} != expected_version {expected!r}"
+          )
+          print(f"Verified distribution {project['name']}=={project['version']}")
+          PY
+
+      - name: Check lockfile and build clean distributions
+        run: |
+          uv lock --check
+          rm -rf dist
+          uv build --no-sources
+          rm -f dist/.gitignore
+
+      - name: Verify exact distribution artifacts and metadata
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          uv run --no-project python - <<'PY'
+          import os
+          from pathlib import Path
+
+          ver = os.environ["EXPECTED_VERSION"].strip()
+          expected = sorted([
+              f"mcpbudget_cli-{ver}-py3-none-any.whl",
+              f"mcpbudget_cli-{ver}.tar.gz",
+          ])
+          actual = sorted(p.name for p in Path("dist").iterdir())
+          assert actual == expected, f"Unexpected dist files: {actual!r} != {expected!r}"
+          print("Verified dist files:", actual)
+          PY
+          uvx --python 3.12 twine check --strict dist/*
+
+      - name: Smoke-test clean wheel and sdist installation
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          uv run --no-project python - <<'PY'
+          import os, subprocess, sys
+          from pathlib import Path
+
+          ver = os.environ["EXPECTED_VERSION"].strip()
+          for kind, fname in (
+              ("wheel", f"mcpbudget_cli-{ver}-py3-none-any.whl"),
+              ("sdist", f"mcpbudget_cli-{ver}.tar.gz"),
+          ):
+              venv_dir = Path(f".venv-publish-smoke-{kind}")
+              subprocess.run(["uv", "venv", "--clear", str(venv_dir), "--python", sys.executable], check=True)
+              bin_dir = venv_dir / "bin"
+              py_exe = bin_dir / "python"
+              cli_exe = bin_dir / "mcpbudget"
+              subprocess.run(["uv", "pip", "install", "--python", str(py_exe), str(Path("dist") / fname)], check=True)
+              env = {**os.environ, "PATH": f"{bin_dir.resolve()}{os.pathsep}{os.environ.get('PATH', '')}"}
+              subprocess.run(
+                  [str(py_exe), "-c", f"import mcpbudget; assert mcpbudget.package_version() == {ver!r}"],
+                  check=True,
+                  env=env,
+              )
+              out = subprocess.run([str(cli_exe), "--version"], check=True, capture_output=True, text=True, env=env)
+              assert out.stdout.strip() == f"mcpbudget {ver}", out.stdout
+              print(f"Clean install smoke passed ({kind}): {out.stdout.strip()}")
+          PY
+
+      - name: Upload verified distributions for publishing job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dists
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish mcpbudget-cli to PyPI via OIDC
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/mcpbudget-cli
+    permissions:
+      id-token: write
+    steps:
+      - name: Download verified distributions
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-dists
+          path: dist/
+
+      - name: Publish distributions to PyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/

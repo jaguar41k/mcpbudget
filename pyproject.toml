@@ -3,7 +3,7 @@ requires = ["uv_build>=0.13.7,<0.14"]
 build-backend = "uv_build"
 
 [project]
-name = "mcpbudget"
+name = "mcpbudget-cli"
 version = "0.1.0"
 description = "Reproducible, correctness-aware context consumption regression testing for MCP servers"
 readme = "README.md"
@@ -79,6 +79,7 @@ asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.uv.build-backend]
+module-name = "mcpbudget"
 source-include = [
   "examples/*.py",
   "examples/*.toml",
