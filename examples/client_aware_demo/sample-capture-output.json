@@ -1,0 +1,538 @@
+{
+  "scenarios": [
+    {
+      "api_surface": "openai_responses_v1",
+      "billing_disclaimer": "Local tiktoken estimates of serialized MCP results and captured pre-API HTTP payloads are NOT provider billing usage and do not guarantee provider billing cost savings.",
+      "client_config": {
+        "store_raw_payloads": false,
+        "use_structured_content": false
+      },
+      "client_sdk": "openai-agents",
+      "client_sdk_version": "0.27.0",
+      "conversation_summary": {
+        "cumulative_forwarded_tool_output_bytes": 13053,
+        "cumulative_forwarded_tool_output_tokens": 3464,
+        "history_amplification_ratio": 1.9988,
+        "mcp_tool_call_count": 3,
+        "model_request_count": 4,
+        "per_call_transmission_counts": {
+          "call_p1": 3,
+          "call_p2": 2,
+          "call_p3": 1
+        },
+        "provider_usage": null,
+        "retransmitted_tool_output_tokens": 1731,
+        "total_full_serialized_mcp_result_tokens": 4274,
+        "total_structured_content_tokens": 2502,
+        "total_text_content_tokens": 1658,
+        "unique_forwarded_tool_output_bytes": 6523,
+        "unique_forwarded_tool_output_tokens": 1733
+      },
+      "experimental": true,
+      "model_requests": [
+        {
+          "full_request_body_bytes": 1090,
+          "full_request_body_sha256": "432629a266bcac92e8c4e7e2669fee8eca8f9636c86e4c5e6b455288811a6e0f",
+          "full_request_body_tokens_estimate": 237,
+          "input_array_tokens_estimate": 15,
+          "input_item_count": 1,
+          "new_forwarded_tool_output_tokens": 0,
+          "new_tool_output_call_ids": [],
+          "provider_usage": null,
+          "request_index": 1,
+          "retransmitted_forwarded_tool_output_tokens": 0,
+          "retransmitted_tool_output_call_ids": [],
+          "total_forwarded_tool_output_bytes_in_request": 0,
+          "total_forwarded_tool_output_tokens_in_request": 0,
+          "url_path": "/v1/responses"
+        },
+        {
+          "full_request_body_bytes": 3488,
+          "full_request_body_sha256": "f23bac4d897c87ec91c7c4a1b7b610c3d9488b37583d9442585a337b0b7ee3b5",
+          "full_request_body_tokens_estimate": 874,
+          "input_array_tokens_estimate": 652,
+          "input_item_count": 3,
+          "new_forwarded_tool_output_tokens": 577,
+          "new_tool_output_call_ids": [
+            "call_p1"
+          ],
+          "provider_usage": null,
+          "request_index": 2,
+          "retransmitted_forwarded_tool_output_tokens": 0,
+          "retransmitted_tool_output_call_ids": [],
+          "total_forwarded_tool_output_bytes_in_request": 2177,
+          "total_forwarded_tool_output_tokens_in_request": 577,
+          "url_path": "/v1/responses"
+        },
+        {
+          "full_request_body_bytes": 5885,
+          "full_request_body_sha256": "64a51f235fe5b8c2df82ba799950d11486bb31c0439bffec4de1505e42c57304",
+          "full_request_body_tokens_estimate": 1511,
+          "input_array_tokens_estimate": 1289,
+          "input_item_count": 5,
+          "new_forwarded_tool_output_tokens": 577,
+          "new_tool_output_call_ids": [
+            "call_p2"
+          ],
+          "provider_usage": null,
+          "request_index": 3,
+          "retransmitted_forwarded_tool_output_tokens": 577,
+          "retransmitted_tool_output_call_ids": [
+            "call_p1"
+          ],
+          "total_forwarded_tool_output_bytes_in_request": 4353,
+          "total_forwarded_tool_output_tokens_in_request": 1154,
+          "url_path": "/v1/responses"
+        },
+        {
+          "full_request_body_bytes": 8276,
+          "full_request_body_sha256": "cf95b9ccad9a2cb28801ddce17478220fe8d15335f03341b3cbdc67d2b504d8f",
+          "full_request_body_tokens_estimate": 2150,
+          "input_array_tokens_estimate": 1928,
+          "input_item_count": 7,
+          "new_forwarded_tool_output_tokens": 579,
+          "new_tool_output_call_ids": [
+            "call_p3"
+          ],
+          "provider_usage": null,
+          "request_index": 4,
+          "retransmitted_forwarded_tool_output_tokens": 1154,
+          "retransmitted_tool_output_call_ids": [
+            "call_p1",
+            "call_p2"
+          ],
+          "total_forwarded_tool_output_bytes_in_request": 6523,
+          "total_forwarded_tool_output_tokens_in_request": 1733,
+          "url_path": "/v1/responses"
+        }
+      ],
+      "observation_method": "pre_api_http_request_capture",
+      "scenario": "paginated_3x10_default_text",
+      "schema_version": "client-capture-prototype-v1",
+      "tokenizer_encoding": "o200k_base",
+      "tool_calls": [
+        {
+          "actual_forwarded_tool_output_bytes": 2177,
+          "actual_forwarded_tool_output_tokens": 577,
+          "arguments_sha256": "426f4b85e37d4e198f268a1a09d8594057226b2bc2f67f06b4715ef940cb4243",
+          "call_id": "call_p1",
+          "forwarded_observed": true,
+          "forwarded_output_sha256": "da0a9eee4482f7bd4d98917b138882f4fcfe83b58dc6de3efcc3e8acb4c549e5",
+          "full_serialized_mcp_result_bytes": 5633,
+          "full_serialized_mcp_result_tokens": 1423,
+          "is_error": false,
+          "mcp_call_index": 1,
+          "observed_forwarded_shape": "list[input_text]",
+          "observed_matches_structured_content": false,
+          "observed_matches_text_content": true,
+          "structured_content_bytes": 3389,
+          "structured_content_tokens": 833,
+          "text_content_bytes": 2130,
+          "text_content_tokens": 552,
+          "tool_name": "list_synthetic_filings",
+          "transmitted_in_model_requests_count": 3
+        },
+        {
+          "actual_forwarded_tool_output_bytes": 2176,
+          "actual_forwarded_tool_output_tokens": 577,
+          "arguments_sha256": "25e387a5f879cc819711bc3ace7c85b29e8be42e0c88132671ab01c7c3b42119",
+          "call_id": "call_p2",
+          "forwarded_observed": true,
+          "forwarded_output_sha256": "15b7e4c95e052928a08569e0ea3865db1c840a38549509417531e13f5627bdfd",
+          "full_serialized_mcp_result_bytes": 5631,
+          "full_serialized_mcp_result_tokens": 1424,
+          "is_error": false,
+          "mcp_call_index": 2,
+          "observed_forwarded_shape": "list[input_text]",
+          "observed_matches_structured_content": false,
+          "observed_matches_text_content": true,
+          "structured_content_bytes": 3388,
+          "structured_content_tokens": 834,
+          "text_content_bytes": 2129,
+          "text_content_tokens": 552,
+          "tool_name": "list_synthetic_filings",
+          "transmitted_in_model_requests_count": 2
+        },
+        {
+          "actual_forwarded_tool_output_bytes": 2170,
+          "actual_forwarded_tool_output_tokens": 579,
+          "arguments_sha256": "ed5c443b9474ce48f3d97bd1b5d3e4df231dac72b91d83007b1096c8dc442b55",
+          "call_id": "call_p3",
+          "forwarded_observed": true,
+          "forwarded_output_sha256": "f142f4629a39be78ab9ffef18a4db02755f1a151bdbcd9c335aeec523191fde2",
+          "full_serialized_mcp_result_bytes": 5616,
+          "full_serialized_mcp_result_tokens": 1427,
+          "is_error": false,
+          "mcp_call_index": 3,
+          "observed_forwarded_shape": "list[input_text]",
+          "observed_matches_structured_content": false,
+          "observed_matches_text_content": true,
+          "structured_content_bytes": 3379,
+          "structured_content_tokens": 835,
+          "text_content_bytes": 2123,
+          "text_content_tokens": 554,
+          "tool_name": "list_synthetic_filings",
+          "transmitted_in_model_requests_count": 1
+        }
+      ]
+    },
+    {
+      "api_surface": "openai_responses_v1",
+      "billing_disclaimer": "Local tiktoken estimates of serialized MCP results and captured pre-API HTTP payloads are NOT provider billing usage and do not guarantee provider billing cost savings.",
+      "client_config": {
+        "store_raw_payloads": false,
+        "use_structured_content": true
+      },
+      "client_sdk": "openai-agents",
+      "client_sdk_version": "0.27.0",
+      "conversation_summary": {
+        "cumulative_forwarded_tool_output_bytes": 21390,
+        "cumulative_forwarded_tool_output_tokens": 6004,
+        "history_amplification_ratio": 1.9993,
+        "mcp_tool_call_count": 3,
+        "model_request_count": 4,
+        "per_call_transmission_counts": {
+          "call_p1": 3,
+          "call_p2": 2,
+          "call_p3": 1
+        },
+        "provider_usage": null,
+        "retransmitted_tool_output_tokens": 3001,
+        "total_full_serialized_mcp_result_tokens": 4274,
+        "total_structured_content_tokens": 2502,
+        "total_text_content_tokens": 1658,
+        "unique_forwarded_tool_output_bytes": 10690,
+        "unique_forwarded_tool_output_tokens": 3003
+      },
+      "experimental": true,
+      "model_requests": [
+        {
+          "full_request_body_bytes": 1090,
+          "full_request_body_sha256": "432629a266bcac92e8c4e7e2669fee8eca8f9636c86e4c5e6b455288811a6e0f",
+          "full_request_body_tokens_estimate": 237,
+          "input_array_tokens_estimate": 15,
+          "input_item_count": 1,
+          "new_forwarded_tool_output_tokens": 0,
+          "new_tool_output_call_ids": [],
+          "provider_usage": null,
+          "request_index": 1,
+          "retransmitted_forwarded_tool_output_tokens": 0,
+          "retransmitted_tool_output_call_ids": [],
+          "total_forwarded_tool_output_bytes_in_request": 0,
+          "total_forwarded_tool_output_tokens_in_request": 0,
+          "url_path": "/v1/responses"
+        },
+        {
+          "full_request_body_bytes": 5210,
+          "full_request_body_sha256": "4b1118656e64aa0e319656c34ae2744a9655d4ea606904361fd265b7f3592e20",
+          "full_request_body_tokens_estimate": 1319,
+          "input_array_tokens_estimate": 1097,
+          "input_item_count": 3,
+          "new_forwarded_tool_output_tokens": 1000,
+          "new_tool_output_call_ids": [
+            "call_p1"
+          ],
+          "provider_usage": null,
+          "request_index": 2,
+          "retransmitted_forwarded_tool_output_tokens": 0,
+          "retransmitted_tool_output_call_ids": [],
+          "total_forwarded_tool_output_bytes_in_request": 3567,
+          "total_forwarded_tool_output_tokens_in_request": 1000,
+          "url_path": "/v1/responses"
+        },
+        {
+          "full_request_body_bytes": 9329,
+          "full_request_body_sha256": "4220ff65843dcba5848aadb69fc04400d45c6b5777201ef19ee5305a2802ff94",
+          "full_request_body_tokens_estimate": 2402,
+          "input_array_tokens_estimate": 2180,
+          "input_item_count": 5,
+          "new_forwarded_tool_output_tokens": 1001,
+          "new_tool_output_call_ids": [
+            "call_p2"
+          ],
+          "provider_usage": null,
+          "request_index": 3,
+          "retransmitted_forwarded_tool_output_tokens": 1000,
+          "retransmitted_tool_output_call_ids": [
+            "call_p1"
+          ],
+          "total_forwarded_tool_output_bytes_in_request": 7133,
+          "total_forwarded_tool_output_tokens_in_request": 2001,
+          "url_path": "/v1/responses"
+        },
+        {
+          "full_request_body_bytes": 13439,
+          "full_request_body_sha256": "340159b22a596a7730c4f753daed9a189123e21df1ee9e1f21c21432b5b329fa",
+          "full_request_body_tokens_estimate": 3486,
+          "input_array_tokens_estimate": 3264,
+          "input_item_count": 7,
+          "new_forwarded_tool_output_tokens": 1002,
+          "new_tool_output_call_ids": [
+            "call_p3"
+          ],
+          "provider_usage": null,
+          "request_index": 4,
+          "retransmitted_forwarded_tool_output_tokens": 2001,
+          "retransmitted_tool_output_call_ids": [
+            "call_p1",
+            "call_p2"
+          ],
+          "total_forwarded_tool_output_bytes_in_request": 10690,
+          "total_forwarded_tool_output_tokens_in_request": 3003,
+          "url_path": "/v1/responses"
+        }
+      ],
+      "observation_method": "pre_api_http_request_capture",
+      "scenario": "paginated_3x10_structured",
+      "schema_version": "client-capture-prototype-v1",
+      "tokenizer_encoding": "o200k_base",
+      "tool_calls": [
+        {
+          "actual_forwarded_tool_output_bytes": 3567,
+          "actual_forwarded_tool_output_tokens": 1000,
+          "arguments_sha256": "426f4b85e37d4e198f268a1a09d8594057226b2bc2f67f06b4715ef940cb4243",
+          "call_id": "call_p1",
+          "forwarded_observed": true,
+          "forwarded_output_sha256": "3612d214d71311091af8a797dd5e365400bb0932414f4813829e228afa984012",
+          "full_serialized_mcp_result_bytes": 5633,
+          "full_serialized_mcp_result_tokens": 1423,
+          "is_error": false,
+          "mcp_call_index": 1,
+          "observed_forwarded_shape": "string",
+          "observed_matches_structured_content": true,
+          "observed_matches_text_content": false,
+          "structured_content_bytes": 3389,
+          "structured_content_tokens": 833,
+          "text_content_bytes": 2130,
+          "text_content_tokens": 552,
+          "tool_name": "list_synthetic_filings",
+          "transmitted_in_model_requests_count": 3
+        },
+        {
+          "actual_forwarded_tool_output_bytes": 3566,
+          "actual_forwarded_tool_output_tokens": 1001,
+          "arguments_sha256": "25e387a5f879cc819711bc3ace7c85b29e8be42e0c88132671ab01c7c3b42119",
+          "call_id": "call_p2",
+          "forwarded_observed": true,
+          "forwarded_output_sha256": "fc46983f2457fed602838f7112b88b1827a7ce3dfe95e3110c361267b76885d3",
+          "full_serialized_mcp_result_bytes": 5631,
+          "full_serialized_mcp_result_tokens": 1424,
+          "is_error": false,
+          "mcp_call_index": 2,
+          "observed_forwarded_shape": "string",
+          "observed_matches_structured_content": true,
+          "observed_matches_text_content": false,
+          "structured_content_bytes": 3388,
+          "structured_content_tokens": 834,
+          "text_content_bytes": 2129,
+          "text_content_tokens": 552,
+          "tool_name": "list_synthetic_filings",
+          "transmitted_in_model_requests_count": 2
+        },
+        {
+          "actual_forwarded_tool_output_bytes": 3557,
+          "actual_forwarded_tool_output_tokens": 1002,
+          "arguments_sha256": "ed5c443b9474ce48f3d97bd1b5d3e4df231dac72b91d83007b1096c8dc442b55",
+          "call_id": "call_p3",
+          "forwarded_observed": true,
+          "forwarded_output_sha256": "dcc226c26ba633f3d2465c944ef3d88d70e09c5c27177dd58549130e00f4d0b2",
+          "full_serialized_mcp_result_bytes": 5616,
+          "full_serialized_mcp_result_tokens": 1427,
+          "is_error": false,
+          "mcp_call_index": 3,
+          "observed_forwarded_shape": "string",
+          "observed_matches_structured_content": true,
+          "observed_matches_text_content": false,
+          "structured_content_bytes": 3379,
+          "structured_content_tokens": 835,
+          "text_content_bytes": 2123,
+          "text_content_tokens": 554,
+          "tool_name": "list_synthetic_filings",
+          "transmitted_in_model_requests_count": 1
+        }
+      ]
+    },
+    {
+      "api_surface": "openai_responses_v1",
+      "billing_disclaimer": "Local tiktoken estimates of serialized MCP results and captured pre-API HTTP payloads are NOT provider billing usage and do not guarantee provider billing cost savings.",
+      "client_config": {
+        "store_raw_payloads": false,
+        "use_structured_content": false
+      },
+      "client_sdk": "openai-agents",
+      "client_sdk_version": "0.27.0",
+      "conversation_summary": {
+        "cumulative_forwarded_tool_output_bytes": 6113,
+        "cumulative_forwarded_tool_output_tokens": 1601,
+        "history_amplification_ratio": 1.0,
+        "mcp_tool_call_count": 1,
+        "model_request_count": 2,
+        "per_call_transmission_counts": {
+          "call_all": 1
+        },
+        "provider_usage": null,
+        "retransmitted_tool_output_tokens": 0,
+        "total_full_serialized_mcp_result_tokens": 4068,
+        "total_structured_content_tokens": 2454,
+        "total_text_content_tokens": 1556,
+        "unique_forwarded_tool_output_bytes": 6113,
+        "unique_forwarded_tool_output_tokens": 1601
+      },
+      "experimental": true,
+      "model_requests": [
+        {
+          "full_request_body_bytes": 1090,
+          "full_request_body_sha256": "432629a266bcac92e8c4e7e2669fee8eca8f9636c86e4c5e6b455288811a6e0f",
+          "full_request_body_tokens_estimate": 237,
+          "input_array_tokens_estimate": 15,
+          "input_item_count": 1,
+          "new_forwarded_tool_output_tokens": 0,
+          "new_tool_output_call_ids": [],
+          "provider_usage": null,
+          "request_index": 1,
+          "retransmitted_forwarded_tool_output_tokens": 0,
+          "retransmitted_tool_output_call_ids": [],
+          "total_forwarded_tool_output_bytes_in_request": 0,
+          "total_forwarded_tool_output_tokens_in_request": 0,
+          "url_path": "/v1/responses"
+        },
+        {
+          "full_request_body_bytes": 7426,
+          "full_request_body_sha256": "0d316fadfcabd3f6a18dd80719c57c7d159a9c4caa3001dc5c3e74ff278ac32a",
+          "full_request_body_tokens_estimate": 1896,
+          "input_array_tokens_estimate": 1674,
+          "input_item_count": 3,
+          "new_forwarded_tool_output_tokens": 1601,
+          "new_tool_output_call_ids": [
+            "call_all"
+          ],
+          "provider_usage": null,
+          "request_index": 2,
+          "retransmitted_forwarded_tool_output_tokens": 0,
+          "retransmitted_tool_output_call_ids": [],
+          "total_forwarded_tool_output_bytes_in_request": 6113,
+          "total_forwarded_tool_output_tokens_in_request": 1601,
+          "url_path": "/v1/responses"
+        }
+      ],
+      "observation_method": "pre_api_http_request_capture",
+      "scenario": "single_call_30_default_text",
+      "schema_version": "client-capture-prototype-v1",
+      "tokenizer_encoding": "o200k_base",
+      "tool_calls": [
+        {
+          "actual_forwarded_tool_output_bytes": 6113,
+          "actual_forwarded_tool_output_tokens": 1601,
+          "arguments_sha256": "0d4fc1922eadb02931681f5724adbd95befa83fac6f3eee1114c5e0f25f84492",
+          "call_id": "call_all",
+          "forwarded_observed": true,
+          "forwarded_output_sha256": "71beb9188b7f59da33719cc69852f5b2486518dbcede9ce375a3f4aea8602cc4",
+          "full_serialized_mcp_result_bytes": 16204,
+          "full_serialized_mcp_result_tokens": 4068,
+          "is_error": false,
+          "mcp_call_index": 1,
+          "observed_forwarded_shape": "list[input_text]",
+          "observed_matches_structured_content": false,
+          "observed_matches_text_content": true,
+          "structured_content_bytes": 10024,
+          "structured_content_tokens": 2454,
+          "text_content_bytes": 6046,
+          "text_content_tokens": 1556,
+          "tool_name": "list_synthetic_filings",
+          "transmitted_in_model_requests_count": 1
+        }
+      ]
+    },
+    {
+      "api_surface": "openai_responses_v1",
+      "billing_disclaimer": "Local tiktoken estimates of serialized MCP results and captured pre-API HTTP payloads are NOT provider billing usage and do not guarantee provider billing cost savings.",
+      "client_config": {
+        "store_raw_payloads": false,
+        "use_structured_content": true
+      },
+      "client_sdk": "openai-agents",
+      "client_sdk_version": "0.27.0",
+      "conversation_summary": {
+        "cumulative_forwarded_tool_output_bytes": 10542,
+        "cumulative_forwarded_tool_output_tokens": 2941,
+        "history_amplification_ratio": 1.0,
+        "mcp_tool_call_count": 1,
+        "model_request_count": 2,
+        "per_call_transmission_counts": {
+          "call_all": 1
+        },
+        "provider_usage": null,
+        "retransmitted_tool_output_tokens": 0,
+        "total_full_serialized_mcp_result_tokens": 4068,
+        "total_structured_content_tokens": 2454,
+        "total_text_content_tokens": 1556,
+        "unique_forwarded_tool_output_bytes": 10542,
+        "unique_forwarded_tool_output_tokens": 2941
+      },
+      "experimental": true,
+      "model_requests": [
+        {
+          "full_request_body_bytes": 1090,
+          "full_request_body_sha256": "432629a266bcac92e8c4e7e2669fee8eca8f9636c86e4c5e6b455288811a6e0f",
+          "full_request_body_tokens_estimate": 237,
+          "input_array_tokens_estimate": 15,
+          "input_item_count": 1,
+          "new_forwarded_tool_output_tokens": 0,
+          "new_tool_output_call_ids": [],
+          "provider_usage": null,
+          "request_index": 1,
+          "retransmitted_forwarded_tool_output_tokens": 0,
+          "retransmitted_tool_output_call_ids": [],
+          "total_forwarded_tool_output_bytes_in_request": 0,
+          "total_forwarded_tool_output_tokens_in_request": 0,
+          "url_path": "/v1/responses"
+        },
+        {
+          "full_request_body_bytes": 12827,
+          "full_request_body_sha256": "564a07000cde55ed7c604df8ced0f71b5fad3a66e6af4beeb57854dbe8559680",
+          "full_request_body_tokens_estimate": 3298,
+          "input_array_tokens_estimate": 3076,
+          "input_item_count": 3,
+          "new_forwarded_tool_output_tokens": 2941,
+          "new_tool_output_call_ids": [
+            "call_all"
+          ],
+          "provider_usage": null,
+          "request_index": 2,
+          "retransmitted_forwarded_tool_output_tokens": 0,
+          "retransmitted_tool_output_call_ids": [],
+          "total_forwarded_tool_output_bytes_in_request": 10542,
+          "total_forwarded_tool_output_tokens_in_request": 2941,
+          "url_path": "/v1/responses"
+        }
+      ],
+      "observation_method": "pre_api_http_request_capture",
+      "scenario": "single_call_30_structured",
+      "schema_version": "client-capture-prototype-v1",
+      "tokenizer_encoding": "o200k_base",
+      "tool_calls": [
+        {
+          "actual_forwarded_tool_output_bytes": 10542,
+          "actual_forwarded_tool_output_tokens": 2941,
+          "arguments_sha256": "0d4fc1922eadb02931681f5724adbd95befa83fac6f3eee1114c5e0f25f84492",
+          "call_id": "call_all",
+          "forwarded_observed": true,
+          "forwarded_output_sha256": "39e37801dbaec52379a40a8c7b2cd44d9d3ff563535b920fa81aa4dff88dc5d0",
+          "full_serialized_mcp_result_bytes": 16204,
+          "full_serialized_mcp_result_tokens": 4068,
+          "is_error": false,
+          "mcp_call_index": 1,
+          "observed_forwarded_shape": "string",
+          "observed_matches_structured_content": true,
+          "observed_matches_text_content": false,
+          "structured_content_bytes": 10024,
+          "structured_content_tokens": 2454,
+          "text_content_bytes": 6046,
+          "text_content_tokens": 1556,
+          "tool_name": "list_synthetic_filings",
+          "transmitted_in_model_requests_count": 1
+        }
+      ]
+    }
+  ]
+}

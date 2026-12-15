@@ -53,11 +53,15 @@ Issues = "https://github.com/jaguar41k/mcpbudget/issues"
 Changelog = "https://github.com/jaguar41k/mcpbudget/blob/main/CHANGELOG.md"
 
 [dependency-groups]
+client-demo = [
+    "openai-agents==0.27.0",
+]
 dev = [
   "mypy>=2.4,<3",
   "pytest>=9.2,<10",
   "pytest-asyncio>=1.5,<2",
   "ruff>=0.17.7,<0.18",
+  { include-group = "client-demo" },
 ]
 
 [tool.ruff]
@@ -74,6 +78,7 @@ strict = true
 files = ["src", "tests", "examples"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
