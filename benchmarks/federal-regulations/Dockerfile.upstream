@@ -1,0 +1,18 @@
+# Hardened, non-root container image for pinned upstream
+# @cyanheads/federal-regulations-mcp-server@0.7.0 (commit 166e6b7b60190746d984cfdc61cebc016d1e66be).
+# Installs with --ignore-scripts so no npm postinstall lifecycle hooks execute.
+FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+
+ARG SERVER_VERSION=0.7.0
+
+WORKDIR /app
+RUN npm install --no-save --ignore-scripts --no-audit --no-fund \
+      "@cyanheads/federal-regulations-mcp-server@${SERVER_VERSION}" \
+    && npm cache clean --force \
+    && node -e "const p=require('./node_modules/@cyanheads/federal-regulations-mcp-server/package.json'); if (p.version !== '${SERVER_VERSION}') process.exit(1);"
+
+COPY replay-entrypoint.mjs /app/replay-entrypoint.mjs
+
+USER 65534:65534
+
+ENTRYPOINT ["node", "/app/replay-entrypoint.mjs"]

@@ -1,0 +1,237 @@
+version = 1
+server_id = "federal-regulations-mcp-server"
+revision = "0.7.0-upstream-per-page-peak"
+# Individual single-page measurements on unmodified upstream 0.7.0 (per_page = 100)
+# to measure exact peak single-call response tokens, bytes, and per-page latency.
+synthetic = true
+
+[server]
+transport = "stdio"
+command = "docker"
+args = [
+  "run", "--rm", "-i",
+  "--network=none",
+  "--read-only",
+  "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+  "--user=65534:65534",
+  "--cap-drop=ALL",
+  "--security-opt=no-new-privileges",
+  "--memory=512m",
+  "--memory-swap=512m",
+  "--cpus=1",
+  "--pids-limit=64",
+  "--mount", "type=volume,src=mcpbudget-fedreg-fixtures,dst=/fixtures,readonly",
+  "mcpbudget-fedreg-upstream:0.7.0",
+]
+timeout_seconds = 30.0
+max_pages = 20
+
+[tokenizer]
+encoding = "o200k_base"
+
+[workload]
+fixture_id = "federal-regulations-synthetic-v1"
+fixture_manifest = "manifest.json"
+allowed_tools = [
+  "regulations_list_public_inspection",
+  "regulations_list_open_comments",
+]
+repetitions = 3
+warmup_runs = 1
+request_timeout_seconds = 30.0
+max_response_bytes = 4194304
+
+[[scenarios]]
+name = "public_inspection_p1"
+tool = "regulations_list_public_inspection"
+sizes = [100]
+arguments = { per_page = 100, page = 1 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "public_inspection_p1"
+
+[[scenarios]]
+name = "public_inspection_p2"
+tool = "regulations_list_public_inspection"
+sizes = [31]
+arguments = { per_page = 100, page = 2 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "public_inspection_p2"
+
+[[scenarios]]
+name = "open_comments_p1"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 1 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p1"
+
+[[scenarios]]
+name = "open_comments_p2"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 2 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p2"
+
+[[scenarios]]
+name = "open_comments_p3"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 3 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p3"
+
+[[scenarios]]
+name = "open_comments_p4"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 4 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p4"
+
+[[scenarios]]
+name = "open_comments_p5"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 5 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p5"
+
+[[scenarios]]
+name = "open_comments_p6"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 6 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p6"
+
+[[scenarios]]
+name = "open_comments_p7"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 7 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p7"
+
+[[scenarios]]
+name = "open_comments_p8"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 8 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p8"
+
+[[scenarios]]
+name = "open_comments_p9"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 9 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p9"
+
+[[scenarios]]
+name = "open_comments_p10"
+tool = "regulations_list_open_comments"
+sizes = [100]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 10 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p10"
+
+[[scenarios]]
+name = "open_comments_p11"
+tool = "regulations_list_open_comments"
+sizes = [51]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"], per_page = 100, page = 11 }
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+manifest_key = "open_comments_p11"

@@ -1,0 +1,28 @@
+version = 1
+server_id = "federal-regulations-mcp-server"
+revision = "0.7.0-upstream"
+fixture_id = "federal-regulations-synthetic-v1"
+
+[server]
+transport = "stdio"
+command = "docker"
+args = [
+  "run", "--rm", "-i",
+  "--network=none",
+  "--read-only",
+  "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+  "--user=65534:65534",
+  "--cap-drop=ALL",
+  "--security-opt=no-new-privileges",
+  "--memory=512m",
+  "--memory-swap=512m",
+  "--cpus=1",
+  "--pids-limit=64",
+  "--mount", "type=volume,src=mcpbudget-fedreg-fixtures,dst=/fixtures,readonly",
+  "mcpbudget-fedreg-upstream:0.7.0",
+]
+timeout_seconds = 30.0
+max_pages = 20
+
+[tokenizer]
+encoding = "o200k_base"

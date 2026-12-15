@@ -1,0 +1,268 @@
+{
+  "benchmark_version": 2,
+  "catalog": {
+    "experimental_1500_schema_bytes": 106671,
+    "experimental_1500_schema_tokens": 24201,
+    "experimental_1500_tools": 9,
+    "upstream_0_7_0_schema_bytes": 106667,
+    "upstream_0_7_0_schema_tokens": 24197,
+    "upstream_0_7_0_tools": 9
+  },
+  "comparisons": {
+    "open_comments": {
+      "delta_single_vs_paginated": {
+        "calls_delta": -10,
+        "peak_response_bytes_ratio": 10.44,
+        "peak_response_tokens_ratio": 10.45,
+        "round_trip_ms_p50_delta": -48.935,
+        "round_trip_ms_p50_pct": -33.33,
+        "total_response_bytes_delta": -5486,
+        "total_response_tokens_delta": -1680,
+        "total_response_tokens_pct": -0.53,
+        "total_structured_tokens_delta": -360,
+        "total_structured_tokens_pct": -0.22,
+        "total_text_tokens_delta": -990,
+        "total_text_tokens_pct": -0.66
+      },
+      "large_single_call_experimental_1500": {
+        "calls": 1,
+        "correct": true,
+        "deterministic_across_trials": true,
+        "peak_response_bytes": 1098405,
+        "peak_response_tokens": 314713,
+        "peak_structured_bytes": 605779,
+        "peak_structured_tokens": 164382,
+        "peak_text_tokens": 149247,
+        "round_trip_ms_p50": 97.867,
+        "round_trip_ms_p95": 110.606,
+        "tokenization_ms_p50": 93.475,
+        "total_response_bytes": 1098405,
+        "total_response_tokens": 314713,
+        "total_structured_bytes": 605779,
+        "total_structured_tokens": 164382,
+        "total_text_tokens": 149247,
+        "valid_record_count": 1051
+      },
+      "paginated_upstream_0_7_0": {
+        "calls": 11,
+        "correct": true,
+        "deterministic_across_trials": true,
+        "peak_response_bytes": 105166,
+        "peak_response_tokens": 30103,
+        "peak_structured_bytes": 57803,
+        "peak_structured_tokens": 15677,
+        "peak_text_tokens": 14293,
+        "round_trip_ms_p50": 146.802,
+        "round_trip_ms_p95": 172.232,
+        "tokenization_ms_p50": 96.205,
+        "total_response_bytes": 1103891,
+        "total_response_tokens": 316393,
+        "total_structured_bytes": 606722,
+        "total_structured_tokens": 164742,
+        "total_text_tokens": 150237,
+        "valid_record_count": 1051
+      },
+      "records": 1051
+    },
+    "public_inspection": {
+      "delta_single_vs_paginated": {
+        "calls_delta": -1,
+        "peak_response_bytes_ratio": 1.31,
+        "peak_response_tokens_ratio": 1.31,
+        "round_trip_ms_p50_delta": -4.291,
+        "round_trip_ms_p50_pct": -23.17,
+        "total_response_bytes_delta": -606,
+        "total_response_tokens_delta": -210,
+        "total_response_tokens_pct": -0.53,
+        "total_structured_tokens_delta": -66,
+        "total_structured_tokens_pct": -0.34,
+        "total_text_tokens_delta": -110,
+        "total_text_tokens_pct": -0.54
+      },
+      "large_single_call_experimental_1500": {
+        "calls": 1,
+        "correct": true,
+        "deterministic_across_trials": true,
+        "peak_response_bytes": 139645,
+        "peak_response_tokens": 39539,
+        "peak_structured_bytes": 70671,
+        "peak_structured_tokens": 19091,
+        "peak_text_tokens": 20283,
+        "round_trip_ms_p50": 14.228,
+        "round_trip_ms_p95": 19.914,
+        "tokenization_ms_p50": 11.979,
+        "total_response_bytes": 139645,
+        "total_response_tokens": 39539,
+        "total_structured_bytes": 70671,
+        "total_structured_tokens": 19091,
+        "total_text_tokens": 20283,
+        "valid_record_count": 131
+      },
+      "paginated_upstream_0_7_0": {
+        "calls": 2,
+        "correct": true,
+        "deterministic_across_trials": true,
+        "peak_response_bytes": 106808,
+        "peak_response_tokens": 30245,
+        "peak_structured_bytes": 54017,
+        "peak_structured_tokens": 14595,
+        "peak_text_tokens": 15516,
+        "round_trip_ms_p50": 18.519,
+        "round_trip_ms_p95": 27.031,
+        "tokenization_ms_p50": 13.584,
+        "total_response_bytes": 140251,
+        "total_response_tokens": 39749,
+        "total_structured_bytes": 70837,
+        "total_structured_tokens": 19157,
+        "total_text_tokens": 20393,
+        "valid_record_count": 131
+      },
+      "records": 131
+    }
+  },
+  "fixture_fingerprint": "6aef84f27f8193cce1f2aff9e0993f8cb715eceb2b96854f21fb630eff45373c",
+  "fixture_id": "federal-regulations-synthetic-v1",
+  "fixture_nature": "deterministic_synthetic_replay",
+  "mcpbudget_version": "0.1.1",
+  "negative_controls": {
+    "neg-experimental-duplicate": {
+      "passed": false,
+      "scenarios": {
+        "open_comments_single": {
+          "correct": false,
+          "errors": [
+            "count",
+            "ids_or_order",
+            "exact_records",
+            "cross_page_completeness"
+          ],
+          "failure_reasons": [
+            "correctness"
+          ],
+          "returned_record_count": 1050,
+          "valid_record_count": 100
+        },
+        "public_inspection_single": {
+          "correct": false,
+          "errors": [
+            "duplicates",
+            "ids_or_order",
+            "exact_records",
+            "cross_page_duplicates",
+            "cross_page_completeness"
+          ],
+          "failure_reasons": [
+            "correctness"
+          ],
+          "returned_record_count": 131,
+          "valid_record_count": 130
+        }
+      }
+    },
+    "neg-experimental-missing": {
+      "passed": false,
+      "scenarios": {
+        "open_comments_single": {
+          "correct": false,
+          "errors": [
+            "count",
+            "ids_or_order",
+            "exact_records",
+            "cross_page_completeness"
+          ],
+          "failure_reasons": [
+            "correctness"
+          ],
+          "returned_record_count": 1050,
+          "valid_record_count": 1050
+        },
+        "public_inspection_single": {
+          "correct": false,
+          "errors": [
+            "count",
+            "ids_or_order",
+            "exact_records",
+            "cross_page_completeness"
+          ],
+          "failure_reasons": [
+            "correctness"
+          ],
+          "returned_record_count": 130,
+          "valid_record_count": 130
+        }
+      }
+    },
+    "neg-upstream-duplicate": {
+      "passed": false,
+      "scenarios": {
+        "open_comments_paginated": {
+          "correct": false,
+          "errors": [
+            "count",
+            "ids_or_order",
+            "exact_records",
+            "cross_page_completeness"
+          ],
+          "failure_reasons": [
+            "correctness"
+          ],
+          "returned_record_count": 1050,
+          "valid_record_count": 100
+        },
+        "public_inspection_paginated": {
+          "correct": false,
+          "errors": [
+            "duplicates",
+            "ids_or_order",
+            "exact_records",
+            "cross_page_duplicates",
+            "cross_page_completeness"
+          ],
+          "failure_reasons": [
+            "correctness"
+          ],
+          "returned_record_count": 131,
+          "valid_record_count": 130
+        }
+      }
+    },
+    "neg-upstream-missing": {
+      "passed": false,
+      "scenarios": {
+        "open_comments_paginated": {
+          "correct": false,
+          "errors": [
+            "count",
+            "ids_or_order",
+            "exact_records",
+            "cross_page_completeness"
+          ],
+          "failure_reasons": [
+            "correctness"
+          ],
+          "returned_record_count": 1050,
+          "valid_record_count": 1050
+        },
+        "public_inspection_paginated": {
+          "correct": false,
+          "errors": [
+            "count",
+            "ids_or_order",
+            "exact_records",
+            "cross_page_completeness"
+          ],
+          "failure_reasons": [
+            "correctness"
+          ],
+          "returned_record_count": 130,
+          "valid_record_count": 130
+        }
+      }
+    }
+  },
+  "upstream_commit": "166e6b7b60190746d984cfdc61cebc016d1e66be",
+  "upstream_issue": "https://github.com/cyanheads/federal-regulations-mcp-server/issues/102",
+  "upstream_npm_integrity": "sha512-jUo7AGW2rFclwBm8gZn8tKwdMo4zxQcnmgUdjBPI+p8QvXOxBQHq7Kk80Qs9H/EtbcFaphYMKvkNwVFIw8Hopg==",
+  "upstream_npm_package": "@cyanheads/federal-regulations-mcp-server@0.7.0",
+  "upstream_repo": "cyanheads/federal-regulations-mcp-server"
+}

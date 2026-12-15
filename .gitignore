@@ -13,5 +13,7 @@ context-report.json
 workload-report.json
 workload-report.csv
 benchmarks/filesystem/.fixtures/
+benchmarks/federal-regulations/.fixtures/
+benchmarks/federal-regulations/run-v2.*/
 .venv-ci/
 benchmarks/filesystem/run-v2.*/

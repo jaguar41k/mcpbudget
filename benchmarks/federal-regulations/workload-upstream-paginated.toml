@@ -1,0 +1,116 @@
+version = 1
+server_id = "federal-regulations-mcp-server"
+revision = "0.7.0-upstream-paginated-100"
+# Unmodified upstream @cyanheads/federal-regulations-mcp-server@0.7.0 binary,
+# replaying a deterministic synthetic Federal Register API v1 fixture (synthetic = true).
+synthetic = true
+
+[server]
+transport = "stdio"
+command = "docker"
+args = [
+  "run", "--rm", "-i",
+  "--network=none",
+  "--read-only",
+  "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+  "--user=65534:65534",
+  "--cap-drop=ALL",
+  "--security-opt=no-new-privileges",
+  "--memory=512m",
+  "--memory-swap=512m",
+  "--cpus=1",
+  "--pids-limit=64",
+  "--mount", "type=volume,src=mcpbudget-fedreg-fixtures,dst=/fixtures,readonly",
+  "mcpbudget-fedreg-upstream:0.7.0",
+]
+timeout_seconds = 30.0
+max_pages = 20
+
+[tokenizer]
+encoding = "o200k_base"
+
+[workload]
+fixture_id = "federal-regulations-synthetic-v1"
+fixture_manifest = "manifest.json"
+allowed_tools = [
+  "regulations_list_public_inspection",
+  "regulations_list_open_comments",
+]
+repetitions = 3
+warmup_runs = 1
+request_timeout_seconds = 30.0
+max_response_bytes = 4194304
+
+[[scenarios]]
+name = "public_inspection_paginated"
+tool = "regulations_list_public_inspection"
+sizes = [131]
+pages = [
+  { per_page = 100, page = 1 },
+  { per_page = 100, page = 2 },
+]
+
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+cross_page_unique = true
+required_fields = [
+  "documentNumber",
+  "title",
+  "type",
+  "agencies",
+  "filingType",
+  "filedAt",
+  "publicationDate",
+  "pdfUrl",
+  "htmlUrl",
+  "numPages",
+]
+manifest_key = "public_inspection"
+
+[[scenarios]]
+name = "open_comments_paginated"
+tool = "regulations_list_open_comments"
+sizes = [1051]
+arguments = { type = ["PRORULE", "RULE", "NOTICE"] }
+pages = [
+  { per_page = 100, page = 1 },
+  { per_page = 100, page = 2 },
+  { per_page = 100, page = 3 },
+  { per_page = 100, page = 4 },
+  { per_page = 100, page = 5 },
+  { per_page = 100, page = 6 },
+  { per_page = 100, page = 7 },
+  { per_page = 100, page = 8 },
+  { per_page = 100, page = 9 },
+  { per_page = 100, page = 10 },
+  { per_page = 100, page = 11 },
+]
+
+[scenarios.extract]
+adapter = "structured_json"
+path = ["results"]
+
+[scenarios.assert]
+count_equals_size = true
+id_field = "documentNumber"
+unique_ids = true
+ordered = true
+cross_page_unique = true
+required_fields = [
+  "documentNumber",
+  "title",
+  "type",
+  "agencies",
+  "publicationDate",
+  "commentsCloseOn",
+  "daysRemaining",
+  "docketIds",
+]
+manifest_key = "open_comments"

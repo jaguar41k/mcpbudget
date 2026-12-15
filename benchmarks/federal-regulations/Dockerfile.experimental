@@ -1,0 +1,30 @@
+# Clearly labeled LOCAL EXPERIMENTAL image implementing ONLY the proposed
+# per_page cap increase (100 -> 1500) from cyanheads/federal-regulations-mcp-server#102
+# on top of pinned @cyanheads/federal-regulations-mcp-server@0.7.0.
+# NOT an upstream release.
+FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+
+ARG SERVER_VERSION=0.7.0
+
+WORKDIR /app
+RUN npm install --no-save --ignore-scripts --no-audit --no-fund \
+      "@cyanheads/federal-regulations-mcp-server@${SERVER_VERSION}" \
+    && npm cache clean --force \
+    && node -e " \
+      const fs = require('fs'); \
+      const oldLine = \"const PER_PAGE = { name: 'per_page', min: 1, max: 100, default: 20 };\"; \
+      const newLine = \"const PER_PAGE = { name: 'per_page', min: 1, max: 1500, default: 20 };\"; \
+      for (const file of ['list-open-comments.tool.js', 'list-public-inspection.tool.js']) { \
+        const full = '/app/node_modules/@cyanheads/federal-regulations-mcp-server/dist/mcp-server/tools/definitions/' + file; \
+        const src = fs.readFileSync(full, 'utf8'); \
+        const parts = src.split(oldLine); \
+        if (parts.length !== 2) { throw new Error('Expected exact 1 PER_PAGE match in ' + file); } \
+        fs.writeFileSync(full, parts.join(newLine), 'utf8'); \
+      } \
+    "
+
+COPY replay-entrypoint.mjs /app/replay-entrypoint.mjs
+
+USER 65534:65534
+
+ENTRYPOINT ["node", "/app/replay-entrypoint.mjs"]
