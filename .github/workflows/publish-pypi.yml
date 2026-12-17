@@ -5,22 +5,31 @@ on:
   workflow_dispatch:
     inputs:
       expected_version:
-        description: "Exact release version to publish (must match pyproject.toml, e.g. 0.1.0)"
+        description: "Exact version in pyproject.toml and the selected vX.Y.Z tag"
         required: true
         type: string
 
 permissions: {}
 
 jobs:
-  build:
-    name: Build and verify mcpbudget-cli distributions
+  verify:
+    name: Verify the selected tag and test exact distributions
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
+    env:
+      EXPECTED_VERSION: ${{ inputs.expected_version }}
+    outputs:
+      source_ref: ${{ steps.verified.outputs.source_ref }}
+      source_sha: ${{ steps.verified.outputs.source_sha }}
+      manifest_sha: ${{ steps.verified.outputs.manifest_sha }}
+      checksums_sha: ${{ steps.verified.outputs.checksums_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -28,91 +37,65 @@ jobs:
           version: "0.13.7"
           python-version: "3.12"
 
-      - name: Verify package name and expected version
-        env:
-          EXPECTED_VERSION: ${{ inputs.expected_version }}
+      - name: Require exact version tag and checked-out commit
+        run: python -m scripts.release_gate source
+
+      - name: Install locked dependencies and prepare tokenizers
         run: |
-          uv run --no-project python - <<'PY'
-          import os, tomllib
-          from pathlib import Path
+          uv sync --locked
+          uv run --locked python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"
 
-          expected = os.environ["EXPECTED_VERSION"].strip()
-          data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-          project = data["project"]
-          assert project["name"] == "mcpbudget-cli", f"Unexpected package name: {project['name']!r}"
-          assert project["version"] == expected, (
-              f"pyproject.toml version {project['version']!r} != expected_version {expected!r}"
-          )
-          print(f"Verified distribution {project['name']}=={project['version']}")
-          PY
+      - name: Run mandatory source checks for this commit and attempt
+        run: python -m scripts.release_gate test --proof "$RUNNER_TEMP/release-proof"
 
-      - name: Check lockfile and build clean distributions
+      - name: Build once and seal metadata and artifact hashes
         run: |
-          uv lock --check
-          rm -rf dist
-          uv build --no-sources
-          rm -f dist/.gitignore
+          uv build --no-sources --no-create-gitignore --out-dir "$RUNNER_TEMP/release-dist"
+          python -m scripts.release_gate seal --dist "$RUNNER_TEMP/release-dist" \
+            --proof "$RUNNER_TEMP/release-proof"
+          uvx --python 3.12 --from twine==6.2.0 twine check --strict "$RUNNER_TEMP/release-dist"/*
 
-      - name: Verify exact distribution artifacts and metadata
-        env:
-          EXPECTED_VERSION: ${{ inputs.expected_version }}
+      - name: Test these wheel and sdist bytes without uploading
         run: |
-          uv run --no-project python - <<'PY'
-          import os
-          from pathlib import Path
+          uv run --locked python -m scripts.release_smoke \
+            "$RUNNER_TEMP/release-dist" --version "$EXPECTED_VERSION"
+          uv run --locked python scripts/check_sdist.py "$RUNNER_TEMP/release-dist"/*.tar.gz
 
-          ver = os.environ["EXPECTED_VERSION"].strip()
-          expected = sorted([
-              f"mcpbudget_cli-{ver}-py3-none-any.whl",
-              f"mcpbudget_cli-{ver}.tar.gz",
-          ])
-          actual = sorted(p.name for p in Path("dist").iterdir())
-          assert actual == expected, f"Unexpected dist files: {actual!r} != {expected!r}"
-          print("Verified dist files:", actual)
-          PY
-          uvx --python 3.12 twine check --strict dist/*
-
-      - name: Smoke-test clean wheel and sdist installation
-        env:
-          EXPECTED_VERSION: ${{ inputs.expected_version }}
+      - name: Verify sealed bytes again after all artifact checks
+        id: verified
+        shell: bash
         run: |
-          uv run --no-project python - <<'PY'
-          import os, subprocess, sys
-          from pathlib import Path
+          set -euo pipefail
+          proof="$RUNNER_TEMP/release-proof"
+          python -m scripts.release_gate verify --dist "$RUNNER_TEMP/release-dist" --proof "$proof"
+          manifest_sha=$(sha256sum "$proof/release-manifest.json" | cut -d ' ' -f1)
+          checksums_sha=$(sha256sum "$proof/SHA256SUMS" | cut -d ' ' -f1)
+          {
+            echo "source_ref=$GITHUB_REF"
+            echo "source_sha=$GITHUB_SHA"
+            echo "manifest_sha=$manifest_sha"
+            echo "checksums_sha=$checksums_sha"
+          } >> "$GITHUB_OUTPUT"
 
-          ver = os.environ["EXPECTED_VERSION"].strip()
-          for kind, fname in (
-              ("wheel", f"mcpbudget_cli-{ver}-py3-none-any.whl"),
-              ("sdist", f"mcpbudget_cli-{ver}.tar.gz"),
-          ):
-              venv_dir = Path(f".venv-publish-smoke-{kind}")
-              subprocess.run(["uv", "venv", "--clear", str(venv_dir), "--python", sys.executable], check=True)
-              bin_dir = venv_dir / "bin"
-              py_exe = bin_dir / "python"
-              cli_exe = bin_dir / "mcpbudget"
-              subprocess.run(["uv", "pip", "install", "--python", str(py_exe), str(Path("dist") / fname)], check=True)
-              env = {**os.environ, "PATH": f"{bin_dir.resolve()}{os.pathsep}{os.environ.get('PATH', '')}"}
-              subprocess.run(
-                  [str(py_exe), "-c", f"import mcpbudget; assert mcpbudget.package_version() == {ver!r}"],
-                  check=True,
-                  env=env,
-              )
-              out = subprocess.run([str(cli_exe), "--version"], check=True, capture_output=True, text=True, env=env)
-              assert out.stdout.strip() == f"mcpbudget {ver}", out.stdout
-              print(f"Clean install smoke passed ({kind}): {out.stdout.strip()}")
-          PY
-
-      - name: Upload verified distributions for publishing job
+      - name: Upload the exact tested distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-dists
-          path: dist/
+          name: release-dists-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-dist/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+
+      - name: Retain SHA-256 manifest and test receipt separately
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-proof-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-proof/
+          if-no-files-found: error
+          retention-days: 30
 
   publish:
-    name: Publish mcpbudget-cli to PyPI via OIDC
-    needs: build
+    name: Publish only verified distributions to PyPI via OIDC
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -124,8 +107,31 @@ jobs:
       - name: Download verified distributions
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: release-dists
+          name: release-dists-${{ github.run_attempt }}
           path: dist/
+
+      - name: Download release proof from this verified attempt
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-proof-${{ github.run_attempt }}
+          path: proof/
+
+      - name: Verify downloaded bytes and workflow binding before PyPI
+        shell: bash
+        env:
+          CHECKED_REF: ${{ needs.verify.outputs.source_ref }}
+          CHECKED_SHA: ${{ needs.verify.outputs.source_sha }}
+          CHECKED_MANIFEST_SHA: ${{ needs.verify.outputs.manifest_sha }}
+          CHECKED_CHECKSUMS_SHA: ${{ needs.verify.outputs.checksums_sha }}
+        run: |
+          set -euo pipefail
+          test "$CHECKED_REF" = "$GITHUB_REF"
+          test "$CHECKED_SHA" = "$GITHUB_SHA"
+          printf '%s  %s\n' "$CHECKED_MANIFEST_SHA" proof/release-manifest.json \
+            "$CHECKED_CHECKSUMS_SHA" proof/SHA256SUMS | sha256sum --strict -c -
+          test "$(find dist -mindepth 1 -maxdepth 1 | wc -l)" -eq 2
+          test "$(find dist -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 2
+          (cd dist && sha256sum --strict -c ../proof/SHA256SUMS)
 
       - name: Publish distributions to PyPI (Trusted Publishing)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

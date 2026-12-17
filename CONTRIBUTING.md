@@ -58,3 +58,35 @@ If you are looking for a focused first contribution:
 - [ ] Verify clean-environment installation from both built wheel (`.whl`) and source distribution (`.tar.gz`).
 - [ ] Confirm GitHub Private Vulnerability Reporting is enabled on the repository (see [SECURITY.md](SECURITY.md)).
 - [ ] Verify release notes, artifact contents, version, and SHA-256 checksums, and obtain explicit owner approval before tagging or publishing.
+
+
+### Release workflow trust boundary
+
+Use the manual Publish to PyPI workflow only after an approved version,
+reviewed commit and release tag. The selected ref must be `refs/tags/vX.Y.Z`,
+not a branch. `expected_version` and `pyproject.toml` must match the tag. The
+workflow checks out the dispatch SHA, peels the tag to the same commit, runs
+mandatory checks before building, and smoke-tests those exact dist files.
+Do not start a dispatch for a local dry run.
+
+The unprivileged job retains its source test receipt, SHA-256 manifest and
+the two distributions. The PyPI job only downloads artifacts from the same
+verified attempt and checks the workflow SHA, manifest and both files again.
+It does not rebuild or use PyPI API secrets. PyPI Trusted Publishing and the
+`pypi` environment remain the only publishing configuration. Re-run all jobs
+for a new attempt; a publish-only retry does not reuse an old proof.
+
+The workflow does not attest cross-platform matrices or validate GitHub
+tag protection and environment review rules. Maintain those independently.
+Older refs containing a different version of the workflow do not acquire this
+gate retroactively.
+
+To check local archives without a release tag, build outside the source tree
+and test those files without opening a GitHub run:
+
+```sh
+out="$(mktemp -d)"
+uv build --no-sources --no-create-gitignore --out-dir "$out"
+uv run --locked python -m scripts.release_smoke "$out" --version 0.1.1
+uv run --locked python scripts/check_sdist.py "$out"/*.tar.gz
+```
