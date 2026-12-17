@@ -2,6 +2,13 @@
 
 Updated 2026-12-17.
 
+## Strict Workload Planning Phase 3 (ready for independent review)
+
+* Separate local worktree/branch `feature/strict-workload-planning` from accepted Phase 2.1 HEAD `9ce7a4475e5e59a75cc3dd2068a602f13818c2e6`; tested SHA `a4661b0def1c9549b7f54c77f0bd644f3775babc`.
+* Added offline workload plan and strict diagnostics, one immutable execution plan, call and time limits, explicit matching/normalization and optional per-page evidence. Historical fingerprints, baseline, summary, packaging and release binding remain intact.
+* 401 tests passed on macOS ARM64/Python 3.11–3.14, Linux ARM64/Python 3.12, and from clean unpacked sdist. Both installed artifacts passed 21 earlier CLI cases, 8 Phase 3 cases, and the 0/1/1/2 gate. See the [Phase 3 report](PHASE-3-REPORT.md).
+* Independent review is pending. No remote push, merge, tag, release, or publication. Windows, Linux x86_64, and hosted CI were not tested.
+
 ## Reliability Phase 2.1 (ready for independent re-acceptance)
 
 * Separate local worktree/branch `fix/reliability-phase-2-corrective` from Phase 2 HEAD `0c57682834da5e6b1ced53b933e568cc8e9761d7`; tested implementation SHA `54477481aec213ac3bd18ee6bfdf02e442520a01`.
