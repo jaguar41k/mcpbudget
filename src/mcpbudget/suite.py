@@ -131,6 +131,8 @@ class WorkloadSettings(_Strict):
     warmup_runs: int = Field(default=1, ge=0, le=10)
     request_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
     max_response_bytes: int = Field(default=524288, ge=1, le=MAX_RESPONSE_LIMIT_BYTES)
+    max_total_calls: int | None = Field(default=None, ge=1, le=2**53 - 1)
+    max_total_duration_seconds: float | None = Field(default=None, gt=0)
 
     @field_validator("allowed_tools")
     @classmethod
@@ -314,6 +316,8 @@ class WorkloadExecutionPlan:
     warmup_runs: int
     request_timeout_seconds: float
     max_response_bytes: int
+    max_total_calls: int | None
+    max_total_duration_seconds: float | None
     allowed_tools: tuple[str, ...]
     scenarios: tuple[PlannedScenario, ...]
     issues: tuple[PlanIssue, ...]
@@ -615,7 +619,7 @@ def blocking_plan_issues(plan: WorkloadExecutionPlan, *, strict: bool) -> tuple[
 def require_valid_plan(plan: WorkloadExecutionPlan, *, strict: bool = False) -> None:
     issues = blocking_plan_issues(plan, strict=strict)
     if issues:
-        first = issues[0]
+        first = next((issue for issue in issues if issue.severity == "error"), issues[0])
         if first.severity == "warning":
             raise InspectionError(
                 "strict_plan", f"Strict workload plan rejected: {first.code}. {first.hint}"
@@ -781,13 +785,26 @@ def build_workload_plan(
 
     pages = sum(size.call_count for scenario in planned_scenarios for size in scenario.size_plans)
     total = pages * (config.workload.repetitions + config.workload.warmup_runs)
-    if total > 10_000:
+    call_limit = config.workload.max_total_calls
+    if call_limit is not None and total > call_limit:
+        issues.append(
+            PlanIssue(
+                "workload.call_budget_exceeded",
+                "error",
+                f"The plan requires {total} tools/call operations; "
+                f"max_total_calls is {call_limit}.",
+                "Reduce the scope or explicitly raise the reviewed call budget.",
+            )
+        )
+    elif total > 10_000:
         issues.append(
             PlanIssue(
                 "workload.large_call_count",
-                "warning",
+                "warning" if call_limit is None else "info",
                 f"The plan contains {total} tools/call operations, including warmups.",
-                "Review the scope or reduce the number of sizes, pages or repetitions.",
+                "Consider an explicit max_total_calls before running a large plan."
+                if call_limit is None
+                else "An explicit call budget covers this workload.",
             )
         )
 
@@ -809,6 +826,8 @@ def build_workload_plan(
         warmup_runs=config.workload.warmup_runs,
         request_timeout_seconds=config.workload.request_timeout_seconds,
         max_response_bytes=config.workload.max_response_bytes,
+        max_total_calls=call_limit,
+        max_total_duration_seconds=config.workload.max_total_duration_seconds,
         allowed_tools=tuple(config.workload.allowed_tools),
         scenarios=tuple(planned_scenarios),
         issues=tuple(issues),
@@ -834,7 +853,7 @@ def _read_suite_inputs(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] 
         elif "workload" in loc:
             message = (
                 "Check [workload] fixture_id, allowed_tools, repetitions, warmup_runs, "
-                "request_timeout_seconds, and max_response_bytes."
+                "request_timeout_seconds, max_response_bytes and optional total limits."
             )
         elif "scenarios" in loc:
             message = (
@@ -968,11 +987,39 @@ def _evaluate_relative_budgets(
     return violations
 
 
+def _check_execution_deadline(deadline: float) -> None:
+    if deadline != math.inf and anyio.current_time() >= deadline:
+        raise InspectionError(
+            "duration_budget", "Workload exceeded max_total_duration_seconds; no result saved."
+        )
+
+
 async def _run_suite_async(
     plan: WorkloadExecutionPlan,
     tokenizer: Tokenizer,
 ) -> dict[str, Any]:
+    duration = plan.max_total_duration_seconds
+    if duration is None:
+        return await _run_with_connection(plan, tokenizer, math.inf)
+
+    # Cover startup, discovery, measured and warmup requests, processing and cleanup.
+    # SDK cleanup may be cancel-shielded, so the final check also covers slow exit.
+    deadline = anyio.current_time() + duration
+    with CancelScope(deadline=deadline) as scope:
+        result = await _run_with_connection(plan, tokenizer, deadline)
+        _check_execution_deadline(deadline)
+    if scope.cancelled_caught:
+        raise InspectionError(
+            "duration_budget", "Workload exceeded max_total_duration_seconds; no result saved."
+        )
+    return result
+
+
+async def _run_with_connection(
+    plan: WorkloadExecutionPlan, tokenizer: Tokenizer, deadline: float
+) -> dict[str, Any]:
     server = plan.connection.thaw()
+    _check_execution_deadline(deadline)
     with CancelScope(deadline=anyio.current_time() + server.timeout_seconds) as startup_scope:
         async with AsyncExitStack() as stack:
             transport: Transport
@@ -993,7 +1040,9 @@ async def _run_suite_async(
                 startup_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
                 # Startup completed; individual discovery and call deadlines govern from here.
                 startup_scope.deadline = math.inf
-                return await _run_connected_suite(client, startup_ms, server, plan, tokenizer)
+                return await _run_connected_suite(
+                    client, startup_ms, server, plan, tokenizer, deadline
+                )
     if startup_scope.cancelled_caught:
         raise InspectionError("timeout", "MCP server startup exceeded timeout_seconds.")
     raise InspectionError("workload", "Workload execution terminated unexpectedly.")
@@ -1082,7 +1131,9 @@ async def _run_connected_suite(
     server: StdioServer | HttpServer,
     plan: WorkloadExecutionPlan,
     tokenizer: Tokenizer,
+    deadline: float,
 ) -> dict[str, Any]:
+    _check_execution_deadline(deadline)
     t_disc = time.perf_counter_ns()
     with fail_after(server.timeout_seconds):
         catalog = await _list_tools(client, server.max_pages)
@@ -1140,6 +1191,7 @@ async def _run_connected_suite(
             # Unmeasured warmup runs still enforce timeout and response byte bounds.
             for _ in range(plan.warmup_runs):
                 for call_args in calls:
+                    _check_execution_deadline(deadline)
                     with fail_after(plan.request_timeout_seconds):
                         warm_res = await client.session.call_tool(sc_plan.tool, call_args)
                     _measure_call_result_with_digest(
@@ -1176,6 +1228,7 @@ async def _run_connected_suite(
                 sec_extract_errors: dict[str, list[str]] = {name: [] for name, _, _ in secondary}
 
                 for call_args in calls:
+                    _check_execution_deadline(deadline)
                     t0 = time.perf_counter_ns()
                     with fail_after(plan.request_timeout_seconds):
                         call_result = await client.session.call_tool(sc_plan.tool, call_args)

@@ -117,6 +117,8 @@ def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
             "server_timeout_seconds": plan.connection.thaw().timeout_seconds,
             "request_timeout_seconds": plan.request_timeout_seconds,
             "max_response_bytes": plan.max_response_bytes,
+            "max_total_calls": plan.max_total_calls,
+            "max_total_duration_seconds": plan.max_total_duration_seconds,
         },
         scenarios=scopes,
         issues=[asdict(issue) for issue in plan.issues],
@@ -138,6 +140,11 @@ def render(result: dict[str, Any]) -> str:
             f"Planned tools/call: {totals['measured']} measured + {totals['warmup']} warmup "
             f"= {totals['total']} total (excludes startup/discovery)."
         )
+        limits = result["limits"]
+        if limits["max_total_calls"] is not None:
+            lines.append(f"Call budget: {limits['max_total_calls']}.")
+        if limits["max_total_duration_seconds"] is not None:
+            lines.append(f"Duration budget: {limits['max_total_duration_seconds']} seconds.")
         lines.extend(
             f"  {item['scenario']} ({item['tool']}): {item['workload_sizes']} sizes, "
             f"{item['pages']} pages, {item['estimated_calls']['total']} calls"

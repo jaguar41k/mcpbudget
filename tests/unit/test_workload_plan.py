@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 
 from mcpbudget import suite
+from mcpbudget.models import InspectionError
 
 
 def source() -> dict[str, Any]:
@@ -63,3 +64,27 @@ def test_plan_detaches_all_mutable_input_and_materialized_values() -> None:
     with pytest.raises(FrozenInstanceError):
         row.call_count = 2  # type: ignore[misc]
     assert plan != replace(plan, repetitions=4)
+
+
+@pytest.mark.parametrize(("cap", "rejected"), [(6, False), (5, True)])
+def test_budget_counts_warmup_and_all_sizes(cap: int, rejected: bool) -> None:
+    raw = source()
+    raw["workload"].update(repetitions=2, warmup_runs=1, max_total_calls=cap)
+    raw["scenarios"][0]["sizes"] = [1, 2]
+    raw["scenarios"][0]["size_arg"] = "limit"
+    raw["scenarios"][0]["assert"] = {"count_equals_size": True}
+    plan = suite.build_workload_plan(suite.WorkloadSuiteConfig.model_validate(raw), None, "a" * 64)
+    assert plan.pages == 2
+    assert plan.total_calls == 6
+    issues = suite.blocking_plan_issues(plan, strict=False)
+    assert bool(issues) is rejected
+    if rejected:
+        assert issues[0].code == "workload.call_budget_exceeded"
+
+
+def test_execution_deadline_uses_monotonic_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(suite.anyio, "current_time", lambda: 5.0)
+    suite._check_execution_deadline(5.1)
+    with pytest.raises(InspectionError) as caught:
+        suite._check_execution_deadline(5.0)
+    assert caught.value.code == "duration_budget"
