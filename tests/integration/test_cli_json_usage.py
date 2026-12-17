@@ -132,3 +132,40 @@ def test_success_json_and_repeat_flags(args: tuple[str, ...]) -> None:
     assert result.returncode == 0, result
     assert result.stderr == ""
     assert json.loads(result.stdout)["tool_count"] > 0
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--json",),
+        ("--json", "workload"),
+        ("workload", "--json"),
+        ("--json", "--json", "workload"),
+        ("workload", "--json", "--json"),
+        ("--json", "--", "workload"),
+        ("--", "workload", "--json"),
+    ],
+)
+def test_missing_subcommand_is_json_only(args: tuple[str, ...]) -> None:
+    result = run(*args)
+    assert result.returncode == 2, result
+    assert result.stderr == ""
+    assert len(result.stdout.splitlines()) == 1
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "usage"
+    assert error["message"]
+
+
+@pytest.mark.parametrize(
+    ("args", "code"),
+    [
+        ((), 2),
+        (("workload",), 2),
+        (("--json", "workload", "--help"), 0),
+        (("workload", "--json", "--help"), 0),
+    ],
+)
+def test_group_help_remains_visible(args: tuple[str, ...], code: int) -> None:
+    result = run(*args)
+    assert result.returncode == code
+    assert "Usage:" in result.stdout + result.stderr

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import typer
-from typer._click.core import Command
+from typer._click.core import Command, Context
 from typer._click.exceptions import (
     BadOptionUsage,
     BadParameter,
@@ -84,6 +84,18 @@ def _safe_message(exc: UsageError) -> str:
 
 
 class JsonUsageGroup(TyperGroup):
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        if (
+            not args
+            and self.no_args_is_help
+            and not ctx.resilient_parsing
+            and ctx.meta.get(_INHERITED_JSON) is True
+        ):
+            # Don't construct NoArgsIsHelpError: Rich can render help while
+            # that exception is being created, before main sees the error.
+            ctx.fail("Missing command.")
+        return super().parse_args(ctx, args)
+
     def main(
         self,
         args: Sequence[str] | None = None,

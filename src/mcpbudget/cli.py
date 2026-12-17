@@ -30,6 +30,7 @@ app = typer.Typer(
     cls=JsonUsageGroup, no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False
 )
 workload_app = typer.Typer(
+    cls=JsonUsageGroup,
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,
