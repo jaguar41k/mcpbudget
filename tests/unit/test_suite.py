@@ -1,7 +1,6 @@
 """Unit tests for generalized workload config, statistics, baselines, and compatibility."""
 
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -285,9 +284,8 @@ def test_cross_revision_comparison_allows_version_change_and_rejects_incompatibi
         base,
         upgraded,
         enforce_budgets=True,
-        plan=replace(
-            comparison_plan,
-            default_budget=WorkloadBudget(max_growth_tokens=0, max_growth_percent=0.0),
+        plan=comparison_plan.with_default_budget(
+            WorkloadBudget(max_growth_tokens=0, max_growth_percent=0.0),
         ),
     )
     assert diff["passed"] is True
@@ -328,7 +326,7 @@ def test_comparison_distinguishes_budget_and_correctness_regressions(
         base,
         inflated,
         enforce_budgets=True,
-        plan=replace(comparison_plan, default_budget=WorkloadBudget(max_growth_percent=10.0)),
+        plan=comparison_plan.with_default_budget(WorkloadBudget(max_growth_percent=10.0)),
     )
     assert inf_cmp["passed"] is False
     inf_row = inf_cmp["scenarios"][0]["results"][0]
@@ -356,7 +354,7 @@ def test_comparison_distinguishes_budget_and_correctness_regressions(
         base,
         broken,
         enforce_budgets=True,
-        plan=replace(comparison_plan, default_budget=WorkloadBudget(max_growth_percent=10.0)),
+        plan=comparison_plan.with_default_budget(WorkloadBudget(max_growth_percent=10.0)),
     )
     assert brk_cmp["passed"] is False
     row = brk_cmp["scenarios"][0]["results"][0]

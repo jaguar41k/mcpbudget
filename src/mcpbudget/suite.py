@@ -22,11 +22,11 @@ import math
 import os
 import time
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Generic, Literal, Self, TypeVar
 
 import anyio
 import httpx2
@@ -58,7 +58,15 @@ from .assertions import (
     extract_records,
     validate_shared_projection,
 )
-from .config import Count, Label, ServerConfig, StdioServer, TokenizerConfig, read_toml_file
+from .config import (
+    Count,
+    HttpServer,
+    Label,
+    ServerConfig,
+    StdioServer,
+    TokenizerConfig,
+    read_toml_file,
+)
 from .inspection import canonical_json
 from .models import InspectionError, safe_identifier, unwrap_exception
 from .snapshots import MAX_FILE_BYTES, Identifier
@@ -196,39 +204,81 @@ class WorkloadSuiteConfig(_Strict):
         return self
 
 
-@dataclass(frozen=True)
+_Model = TypeVar("_Model", bound=BaseModel)
+
+
+@dataclass(frozen=True, slots=True)
+class _FrozenModel(Generic[_Model]):
+    """An immutable snapshot; every materialization is owned by its consumer."""
+
+    model: type[_Model]
+    payload: str = field(repr=False)
+
+    def thaw(self) -> _Model:
+        return self.model.model_validate_json(self.payload)
+
+
+def _freeze(model: _Model) -> _FrozenModel[_Model]:
+    return _FrozenModel(type(model), canonical_json(model.model_dump()))
+
+
+@dataclass(frozen=True, slots=True)
 class PlannedSecondaryCheck:
     name: str
-    extract: ExtractConfig
-    assertions: AssertionSpec
+    extraction: _FrozenModel[ExtractConfig]
+    assertion: _FrozenModel[AssertionSpec]
+
+    @property
+    def extract(self) -> ExtractConfig:
+        return self.extraction.thaw()
+
+    @property
+    def assertions(self) -> AssertionSpec:
+        return self.assertion.thaw()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PlannedSize:
     size: int
     call_count: int
-    calls: tuple[dict[str, Any], ...]
-    canonical_arguments: str
-    assertions: AssertionSpec
+    canonical_arguments: str = field(repr=False)
+    assertion: _FrozenModel[AssertionSpec]
     secondary_checks: tuple[PlannedSecondaryCheck, ...]
 
+    @property
+    def assertions(self) -> AssertionSpec:
+        return self.assertion.thaw()
 
-@dataclass(frozen=True)
+    def materialize_calls(self) -> tuple[dict[str, Any], ...]:
+        """Return the exact ordered calls, with fresh nested dictionaries and lists."""
+        decoded = json.loads(self.canonical_arguments)
+        return (decoded,) if self.call_count == 1 else tuple(decoded)
+
+
+@dataclass(frozen=True, slots=True)
 class PlannedScenario:
     name: str
     tool: str
     sizes: tuple[int, ...]
-    extract: ExtractConfig
+    extraction: _FrozenModel[ExtractConfig]
     require_text_structured_equivalence: bool
     extract_fingerprint: str
     assert_fingerprint: str
     size_plans: tuple[PlannedSize, ...]
-    budgets: WorkloadBudget | None
+    budget: _FrozenModel[WorkloadBudget] | None
+
+    @property
+    def extract(self) -> ExtractConfig:
+        return self.extraction.thaw()
+
+    @property
+    def budgets(self) -> WorkloadBudget | None:
+        return self.budget.thaw() if self.budget is not None else None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WorkloadExecutionPlan:
-    """Single deterministic execution and contract plan shared by live runs and offline checks."""
+    """Single deeply immutable contract shared by live runs and offline checks."""
 
     benchmark_version: int
     server_id: str
@@ -238,11 +288,25 @@ class WorkloadExecutionPlan:
     encoding: str
     serialization: str
     measurement: str
-    default_budget: WorkloadBudget
+    budget: _FrozenModel[WorkloadBudget]
+    connection: _FrozenModel[StdioServer | HttpServer] = field(repr=False)
+    tokenizer: _FrozenModel[TokenizerConfig]
+    revision: str | None
+    synthetic: bool
     repetitions: int
     warmup_runs: int
+    request_timeout_seconds: float
+    max_response_bytes: int
     allowed_tools: tuple[str, ...]
     scenarios: tuple[PlannedScenario, ...]
+
+    @property
+    def default_budget(self) -> WorkloadBudget:
+        return self.budget.thaw()
+
+    def with_default_budget(self, budget: WorkloadBudget) -> WorkloadExecutionPlan:
+        """Return a new policy for the same measurement contract."""
+        return replace(self, budget=_freeze(budget))
 
 
 def _unique_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -483,7 +547,9 @@ def build_workload_plan(
         per_size_secondary: dict[int, list[PlannedSecondaryCheck]] = {
             size: [] for size in scenario.sizes
         }
+        extraction = _freeze(scenario.extract)
         for check in scenario.checks:
+            secondary_extraction = _freeze(check.extract)
             check_manifest_slice = {
                 str(size): _resolve_manifest_entry_for_spec(manifest, check.assertions, size)
                 for size in scenario.sizes
@@ -502,9 +568,11 @@ def build_workload_plan(
                 per_size_secondary[size].append(
                     PlannedSecondaryCheck(
                         name=check.name,
-                        extract=check.extract,
-                        assertions=compose_assertions(
-                            check.assertions, check_manifest_slice[str(size)], size
+                        extraction=secondary_extraction,
+                        assertion=_freeze(
+                            compose_assertions(
+                                check.assertions, check_manifest_slice[str(size)], size
+                            )
                         ),
                     )
                 )
@@ -535,8 +603,8 @@ def build_workload_plan(
         size_plans: list[PlannedSize] = []
         first_size_by_call_sequence: dict[str, int] = {}
         for size in scenario.sizes:
-            # Send the same map ordering we fingerprint, including nested arguments.
-            calls = json.loads(canonical_json(_build_call_arguments(scenario, size)))
+            # Materializing this identical canonical string gives the actual map and page order.
+            calls = _build_call_arguments(scenario, size)
             canonical_args = canonical_json(calls[0] if len(calls) == 1 else calls)
             previous_size = first_size_by_call_sequence.setdefault(canonical_args, size)
             if previous_size != size and not scenario.allow_duplicate_calls:
@@ -559,9 +627,8 @@ def build_workload_plan(
                 PlannedSize(
                     size=size,
                     call_count=len(calls),
-                    calls=tuple(calls),
                     canonical_arguments=canonical_args,
-                    assertions=primary,
+                    assertion=_freeze(primary),
                     secondary_checks=tuple(per_size_secondary[size]),
                 )
             )
@@ -571,12 +638,12 @@ def build_workload_plan(
                 name=scenario.name,
                 tool=scenario.tool,
                 sizes=tuple(scenario.sizes),
-                extract=scenario.extract,
+                extraction=extraction,
                 require_text_structured_equivalence=scenario.require_text_structured_equivalence,
                 extract_fingerprint=extract_fp,
                 assert_fingerprint=assert_fp,
                 size_plans=tuple(size_plans),
-                budgets=scenario.budgets,
+                budget=_freeze(scenario.budgets) if scenario.budgets is not None else None,
             )
         )
 
@@ -589,15 +656,21 @@ def build_workload_plan(
         encoding=encoding,
         serialization=SERIALIZATION_ID,
         measurement=MEASUREMENT_ID,
-        default_budget=config.budgets,
+        budget=_freeze(config.budgets),
+        connection=_freeze(config.server),
+        tokenizer=_freeze(config.tokenizer),
+        revision=config.revision,
+        synthetic=config.synthetic,
         repetitions=config.workload.repetitions,
         warmup_runs=config.workload.warmup_runs,
+        request_timeout_seconds=config.workload.request_timeout_seconds,
+        max_response_bytes=config.workload.max_response_bytes,
         allowed_tools=tuple(config.workload.allowed_tools),
         scenarios=tuple(planned_scenarios),
     )
 
 
-def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str]:
+def _read_suite_inputs(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str]:
     try:
         config = WorkloadSuiteConfig.model_validate(read_toml_file(path))
     except InspectionError:
@@ -634,12 +707,29 @@ def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] |
         ) from None
 
     manifest, fingerprint = _load_manifest(path, config.workload)
-    # Build and validate the complete plan and every manifest entry before any execution.
+    return config, manifest, fingerprint
+
+
+def _compile_workload(
+    config: WorkloadSuiteConfig, manifest: dict[str, Any] | None, fingerprint: str
+) -> WorkloadExecutionPlan:
     try:
-        build_workload_plan(config, manifest, fingerprint)
+        return build_workload_plan(config, manifest, fingerprint)
     except (ValueError, RecursionError):
         raise InspectionError("config", "Invalid workload contract or arguments.") from None
-    return config, manifest, fingerprint
+
+
+def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str]:
+    """Compatibility loader for callers needing checked, editable input models."""
+    inputs = _read_suite_inputs(path)
+    _compile_workload(*inputs)
+    return inputs
+
+
+def prepare_workload(path: Path) -> tuple[WorkloadExecutionPlan, tuple[Path, ...]]:
+    """Read local inputs and compile once; return the input paths protected from writes."""
+    inputs = _read_suite_inputs(path)
+    return _compile_workload(*inputs), tuple(suite_input_paths(path, inputs[0]))
 
 
 def _measure_call_result(
@@ -734,21 +824,15 @@ def _evaluate_relative_budgets(
 
 
 async def _run_suite_async(
-    config: WorkloadSuiteConfig,
-    manifest: dict[str, Any] | None,
-    fixture_fingerprint: str,
+    plan: WorkloadExecutionPlan,
     tokenizer: Tokenizer,
 ) -> dict[str, Any]:
-    plan = build_workload_plan(config, manifest, fixture_fingerprint)
-    with CancelScope(
-        deadline=anyio.current_time() + config.server.timeout_seconds
-    ) as startup_scope:
+    server = plan.connection.thaw()
+    with CancelScope(deadline=anyio.current_time() + server.timeout_seconds) as startup_scope:
         async with AsyncExitStack() as stack:
             transport: Transport
-            if isinstance(config.server, StdioServer):
-                params = StdioServerParameters(
-                    command=config.server.command, args=config.server.args
-                )
+            if isinstance(server, StdioServer):
+                params = StdioServerParameters(command=server.command, args=server.args)
                 stderr = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))  # noqa: ASYNC230
                 transport = stdio_client(params, errlog=stderr)
             else:
@@ -756,7 +840,7 @@ async def _run_suite_async(
                     httpx2.AsyncClient(trust_env=False, timeout=None)
                 )
                 transport = streamable_http_client(
-                    config.server.url, http_client=http, terminate_on_close=False
+                    server.url, http_client=http, terminate_on_close=False
                 )
 
             t_start = time.perf_counter_ns()
@@ -764,7 +848,7 @@ async def _run_suite_async(
                 startup_ms = (time.perf_counter_ns() - t_start) / 1_000_000.0
                 # Startup completed; individual discovery and call deadlines govern from here.
                 startup_scope.deadline = math.inf
-                return await _run_connected_suite(client, startup_ms, config, plan, tokenizer)
+                return await _run_connected_suite(client, startup_ms, server, plan, tokenizer)
     if startup_scope.cancelled_caught:
         raise InspectionError("timeout", "MCP server startup exceeded timeout_seconds.")
     raise InspectionError("workload", "Workload execution terminated unexpectedly.")
@@ -850,13 +934,13 @@ def _summarize_trials(trials: list[_Trial]) -> dict[str, Any]:
 async def _run_connected_suite(
     client: Client,
     startup_ms: float,
-    config: WorkloadSuiteConfig,
+    server: StdioServer | HttpServer,
     plan: WorkloadExecutionPlan,
     tokenizer: Tokenizer,
 ) -> dict[str, Any]:
     t_disc = time.perf_counter_ns()
-    with fail_after(config.server.timeout_seconds):
-        catalog = await _list_tools(client, config.server.max_pages)
+    with fail_after(server.timeout_seconds):
+        catalog = await _list_tools(client, server.max_pages)
     discovery_ms = (time.perf_counter_ns() - t_disc) / 1_000_000.0
 
     for meta_value in (catalog.server_name, catalog.server_version):
@@ -894,24 +978,30 @@ async def _run_connected_suite(
     all_passed = True
 
     for sc_plan in plan.scenarios:
-        effective_budget = config.budgets.merged_with(sc_plan.budgets)
+        effective_budget = plan.default_budget.merged_with(sc_plan.budgets)
+        extraction = sc_plan.extract
         size_rows: list[dict[str, Any]] = []
         timing_sizes: dict[str, Any] = {}
         previous_tokens: int | None = None
 
         for sz_plan in sc_plan.size_plans:
             arg_tokens = tokenizer.count(sz_plan.canonical_arguments)
+            calls = sz_plan.materialize_calls()
+            primary = sz_plan.assertions
+            secondary = tuple(
+                (check.name, check.extract, check.assertions) for check in sz_plan.secondary_checks
+            )
 
             # Unmeasured warmup runs still enforce timeout and response byte bounds.
-            for _ in range(config.workload.warmup_runs):
-                for call_args in sz_plan.calls:
-                    with fail_after(config.workload.request_timeout_seconds):
+            for _ in range(plan.warmup_runs):
+                for call_args in calls:
+                    with fail_after(plan.request_timeout_seconds):
                         warm_res = await client.session.call_tool(sc_plan.tool, call_args)
                     _measure_call_result_with_digest(
                         warm_res,
-                        config.workload.max_response_bytes,
+                        plan.max_response_bytes,
                         tokenizer,
-                        sc_plan.extract,
+                        extraction,
                     )
 
             trials: list[_Trial] = []
@@ -919,7 +1009,7 @@ async def _run_connected_suite(
             trial_rt_ms: list[float] = []
             trial_tok_ms: list[float] = []
 
-            for _ in range(config.workload.repetitions):
+            for _ in range(plan.repetitions):
                 rt_ns = 0
                 tok_ns = 0
                 sum_resp_tokens = 0
@@ -933,35 +1023,33 @@ async def _run_connected_suite(
                 combined_extract_errors: list[str] = []
                 channel_errors: list[str] = []
                 sec_page_records: dict[str, list[list[dict[str, Any]]]] = {
-                    chk.name: [] for chk in sz_plan.secondary_checks
+                    name: [] for name, _, _ in secondary
                 }
                 sec_all_records: dict[str, list[dict[str, Any]]] = {
-                    chk.name: [] for chk in sz_plan.secondary_checks
+                    name: [] for name, _, _ in secondary
                 }
-                sec_extract_errors: dict[str, list[str]] = {
-                    chk.name: [] for chk in sz_plan.secondary_checks
-                }
+                sec_extract_errors: dict[str, list[str]] = {name: [] for name, _, _ in secondary}
 
-                for call_args in sz_plan.calls:
+                for call_args in calls:
                     t0 = time.perf_counter_ns()
-                    with fail_after(config.workload.request_timeout_seconds):
+                    with fail_after(plan.request_timeout_seconds):
                         call_result = await client.session.call_tool(sc_plan.tool, call_args)
                     rt_ns += time.perf_counter_ns() - t0
 
                     t1 = time.perf_counter_ns()
                     metrics, records, extract_errors, digest = _measure_call_result_with_digest(
                         call_result,
-                        config.workload.max_response_bytes,
+                        plan.max_response_bytes,
                         tokenizer,
-                        sc_plan.extract,
+                        extraction,
                     )
                     if sc_plan.require_text_structured_equivalence:
                         channel_errors.extend(check_text_structured_json_equivalence(call_result))
-                    for chk in sz_plan.secondary_checks:
-                        chk_recs, chk_errs = extract_records(call_result, chk.extract)
-                        sec_page_records[chk.name].append(chk_recs)
-                        sec_all_records[chk.name].extend(chk_recs)
-                        sec_extract_errors[chk.name].extend(chk_errs)
+                    for name, adapter, _ in secondary:
+                        chk_recs, chk_errs = extract_records(call_result, adapter)
+                        sec_page_records[name].append(chk_recs)
+                        sec_all_records[name].extend(chk_recs)
+                        sec_extract_errors[name].extend(chk_errs)
                     tok_ns += time.perf_counter_ns() - t1
 
                     sum_resp_tokens += metrics["response_tokens"]
@@ -977,29 +1065,29 @@ async def _run_connected_suite(
                 t2 = time.perf_counter_ns()
                 outcome = evaluate_assertions(
                     all_records,
-                    sz_plan.assertions,
+                    primary,
                     size=sz_plan.size,
                     extract_errors=combined_extract_errors,
                 )
                 # Always evaluate expected_total_ids and cross_page_unique, including single-call.
                 cross_errors = evaluate_cross_page(
                     page_records,
-                    sz_plan.assertions,
+                    primary,
                 )
                 secondary_errors: list[str] = []
-                for chk in sz_plan.secondary_checks:
+                for name, _, spec in secondary:
                     chk_outcome = evaluate_assertions(
-                        sec_all_records[chk.name],
-                        chk.assertions,
+                        sec_all_records[name],
+                        spec,
                         size=sz_plan.size,
-                        extract_errors=sec_extract_errors[chk.name],
+                        extract_errors=sec_extract_errors[name],
                     )
                     chk_cross = evaluate_cross_page(
-                        sec_page_records[chk.name],
-                        chk.assertions,
+                        sec_page_records[name],
+                        spec,
                     )
                     for err in [*chk_outcome.errors, *chk_cross]:
-                        secondary_errors.append(f"check:{chk.name}:{err}")
+                        secondary_errors.append(f"check:{name}:{err}")
                 tok_ns += time.perf_counter_ns() - t2
 
                 merged_errors = list(
@@ -1057,7 +1145,7 @@ async def _run_connected_suite(
                     **summary,
                     "trials": [trial.model_dump() for trial in trials],
                     "step_tokens": step_tokens,
-                    "warmup_runs": config.workload.warmup_runs,
+                    "warmup_runs": plan.warmup_runs,
                     "budget_passed": budget_passed,
                     "budget_violations": budget_violations,
                     "failure_reasons": failure_reasons,
@@ -1065,7 +1153,7 @@ async def _run_connected_suite(
                 }
             )
             timing_sizes[str(sz_plan.size)] = {
-                "sample_count": config.workload.repetitions,
+                "sample_count": plan.repetitions,
                 "round_trip_ms": summarize_timing(trial_rt_ms),
                 "tokenization_ms": summarize_timing(trial_tok_ms),
             }
@@ -1085,12 +1173,12 @@ async def _run_connected_suite(
 
     return {
         "benchmark_version": BENCHMARK_VERSION,
-        "synthetic": config.synthetic,
-        "server_id": config.server_id,
+        "synthetic": plan.synthetic,
+        "server_id": plan.server_id,
         "server_name": catalog.server_name,
         "server_version": catalog.server_version,
-        "revision": config.revision,
-        "transport": config.server.transport,
+        "revision": plan.revision,
+        "transport": plan.transport,
         "protocol_version": catalog.protocol_version,
         "sdk_version": version("mcp"),
         "mcpbudget_version": package_version(),
@@ -1098,11 +1186,11 @@ async def _run_connected_suite(
         "encoding": tokenizer.encoding,
         "serialization": SERIALIZATION_ID,
         "measurement": MEASUREMENT_ID,
-        "fixture_id": config.workload.fixture_id,
+        "fixture_id": plan.fixture_id,
         "fixture_fingerprint": plan.fixture_fingerprint,
         "allowed_tools": list(plan.allowed_tools),
-        "max_response_bytes": config.workload.max_response_bytes,
-        "request_timeout_seconds": config.workload.request_timeout_seconds,
+        "max_response_bytes": plan.max_response_bytes,
+        "request_timeout_seconds": plan.request_timeout_seconds,
         "catalog": catalog_summary,
         "scenarios": scenario_reports,
         "passed": all_passed,
@@ -1123,7 +1211,8 @@ def run_suite(path: Path, *, allow_calls: bool, omit_timing: bool = False) -> di
         raise InspectionError(
             "config", "Active workload execution requires explicit --allow-calls."
         )
-    return measure_suite(*load_suite_config(path), allow_calls=allow_calls, omit_timing=omit_timing)
+    plan, _ = prepare_workload(path)
+    return execute_workload(plan, allow_calls=allow_calls, omit_timing=omit_timing)
 
 
 def measure_suite(
@@ -1134,19 +1223,27 @@ def measure_suite(
     allow_calls: bool,
     omit_timing: bool,
 ) -> dict[str, Any]:
-    """Execute the same configuration snapshot used for preflight."""
+    """Compile and run from already-loaded mutable input models."""
     if not allow_calls:
         raise InspectionError(
             "config", "Active workload execution requires explicit --allow-calls."
         )
-    tokenizer = Tiktoken(config.tokenizer)
-    try:
-        report = asyncio.run(_run_suite_async(config, manifest, fingerprint, tokenizer))
-        ensure_artifact_matches_plan(
-            WorkloadBaseline.model_validate(report),
-            build_workload_plan(config, manifest, fingerprint),
-            label="live",
+    plan = _compile_workload(config, manifest, fingerprint)
+    return execute_workload(plan, allow_calls=allow_calls, omit_timing=omit_timing)
+
+
+def execute_workload(
+    plan: WorkloadExecutionPlan, *, allow_calls: bool, omit_timing: bool
+) -> dict[str, Any]:
+    """Execute exactly the compiled plan, then check evidence against the same object."""
+    if not allow_calls:
+        raise InspectionError(
+            "config", "Active workload execution requires explicit --allow-calls."
         )
+    tokenizer = Tiktoken(plan.tokenizer.thaw())
+    try:
+        report = asyncio.run(_run_suite_async(plan, tokenizer))
+        ensure_artifact_matches_plan(WorkloadBaseline.model_validate(report), plan, label="live")
     except Exception as exc:
         exc = unwrap_exception(exc)
         if isinstance(exc, InspectionError):

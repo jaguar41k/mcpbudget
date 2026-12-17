@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from mcpbudget.suite import _run_suite_async, load_suite_config
+from mcpbudget.suite import _run_suite_async, prepare_workload
 from mcpbudget.tokenizers import Tiktoken
 
 CLI = Path(sys.executable).with_name("mcpbudget.exe" if os.name == "nt" else "mcpbudget")
@@ -333,10 +333,10 @@ def test_workload_timeout_response_limit_and_output_guards(tmp_path: Path) -> No
 @pytest.mark.asyncio
 async def test_caller_can_cancel_running_workload_suite(tmp_path: Path) -> None:
     slow_cfg = _write_config(tmp_path, "slow", timeout=10.0)
-    settings, manifest, fingerprint = load_suite_config(slow_cfg)
-    tokenizer = Tiktoken(settings.tokenizer)
+    plan, _ = prepare_workload(slow_cfg)
+    tokenizer = Tiktoken(plan.tokenizer.thaw())
     async with asyncio.timeout(10), asyncio.TaskGroup() as group:
-        task = group.create_task(_run_suite_async(settings, manifest, fingerprint, tokenizer))
+        task = group.create_task(_run_suite_async(plan, tokenizer))
         await asyncio.sleep(0.3)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

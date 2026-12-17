@@ -350,17 +350,15 @@ def workload_run(
             _check_distinct_paths(
                 csv_output, [config] + ([output] if output is not None else []), "CSV"
             )
-        settings, manifest, fingerprint = suite.load_suite_config(config)
-        protected = suite.suite_input_paths(config, settings)
+        plan, paths = suite.prepare_workload(config)
+        protected = list(paths)
         if output is not None:
             _check_distinct_paths(output, protected, "JSON")
         if csv_output is not None:
             _check_distinct_paths(
                 csv_output, protected + ([output] if output is not None else []), "CSV"
             )
-        report = suite.measure_suite(
-            settings, manifest, fingerprint, allow_calls=allow_calls, omit_timing=omit_timing
-        )
+        report = suite.execute_workload(plan, allow_calls=allow_calls, omit_timing=omit_timing)
         if output is not None:
             suite.write_workload_baseline(output, report, omit_timing=omit_timing)
         if csv_output is not None:
@@ -440,12 +438,8 @@ def workload_check(
                 csv_output, protected + ([output] if output is not None else []), "CSV"
             )
 
-        settings, manifest, fingerprint = suite.load_suite_config(config)
-        protected = (
-            suite.suite_input_paths(config, settings)
-            + [baseline]
-            + ([current] if current is not None else [])
-        )
+        plan, paths = suite.prepare_workload(config)
+        protected = [*paths, baseline] + ([current] if current is not None else [])
         if output is not None:
             _check_distinct_paths(output, protected, "JSON")
         if csv_output is not None:
@@ -453,7 +447,6 @@ def workload_check(
                 csv_output, protected + ([output] if output is not None else []), "CSV"
             )
 
-        plan = suite.build_workload_plan(settings, manifest, fingerprint)
         before = suite.read_workload_baseline(baseline)
         suite.ensure_artifact_matches_plan(before, plan, label="baseline")
 
@@ -462,8 +455,8 @@ def workload_check(
             after = suite.read_workload_baseline(current)
             measured_payload = after.to_payload(omit_timing=omit_timing)
         else:
-            measured = suite.measure_suite(
-                settings, manifest, fingerprint, allow_calls=allow_calls, omit_timing=omit_timing
+            measured = suite.execute_workload(
+                plan, allow_calls=allow_calls, omit_timing=omit_timing
             )
             after = suite.WorkloadBaseline.model_validate(measured)
             measured_payload = measured

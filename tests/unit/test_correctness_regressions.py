@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import copy
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -439,8 +438,8 @@ def test_c13_budget_evaluates_unrounded_tokens_per_useful_result(
         s.WorkloadBaseline.model_validate(base),
         s.WorkloadBaseline.model_validate(cur),
         enforce_budgets=True,
-        plan=replace(
-            comparison_plan, default_budget=s.WorkloadBudget(max_tokens_per_useful_result=1.0)
+        plan=comparison_plan.with_default_budget(
+            s.WorkloadBudget(max_tokens_per_useful_result=1.0)
         ),
     )
     assert cmp["passed"] is False
