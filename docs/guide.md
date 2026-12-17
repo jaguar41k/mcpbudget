@@ -107,6 +107,12 @@ All commands share a strict exit-code contract:
 * **`2`**: CLI usage error, invalid configuration, incompatible baseline/snapshot, unsupported response format, timeout, response-size cap, or transport failure.
 
 `--json` emits a single compact JSON line on stdout with zero ANSI escape sequences and suppresses SDK logs and child stderr.
+Specify it before a command or inside it, for example `mcpbudget --json inspect -c PATH`
+or `mcpbudget workload check --json -c PATH --baseline BASELINE`. A group-level
+flag is inherited by its subcommands. Usage errors return exit 2 with
+`{"error":{"code":"usage","message":"..."}}`; execution errors keep their
+existing codes. Flag values and positional arguments after `--` are data,
+not flags. `--help` and `--version` remain human-readable.
 
 | Command | Mode | Key flags |
 | --- | --- | --- |

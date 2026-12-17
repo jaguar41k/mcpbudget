@@ -16,6 +16,7 @@ from rich.table import Table
 from rich.text import Text
 
 from . import package_version, suite, workload
+from ._cli_usage import JsonUsageGroup, inherit_json, use_json
 from ._io import check_distinct_paths
 from .config import Config, load_config
 from .inspection import measure
@@ -25,7 +26,9 @@ from .snapshots import Snapshot, capture, read_snapshot, write_snapshot
 from .tokenizers import Tiktoken, resolve_encoding
 from .transports import discover
 
-app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
+app = typer.Typer(
+    cls=JsonUsageGroup, no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False
+)
 workload_app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
@@ -33,6 +36,8 @@ workload_app = typer.Typer(
     help="Run and compare generalized correctness-aware MCP response workloads.",
 )
 app.add_typer(workload_app, name="workload")
+
+JsonFlag = Annotated[bool, typer.Option("--json", help="Emit machine-readable JSON on stdout.")]
 
 
 def _print_version(show: bool) -> None:
@@ -43,6 +48,7 @@ def _print_version(show: bool) -> None:
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     version: Annotated[
         bool,
         typer.Option(
@@ -53,8 +59,16 @@ def main(
             help="Show the installed MCPBudget version and exit.",
         ),
     ] = False,
+    as_json: JsonFlag = False,
 ) -> None:
     """Measure estimated MCP context consumption."""
+    inherit_json(ctx, as_json)
+
+
+@workload_app.callback()
+def workload_options(ctx: typer.Context, as_json: JsonFlag = False) -> None:
+    """Apply shared options to workload subcommands."""
+    inherit_json(ctx, as_json)
 
 
 def _print_report(report: Report) -> None:
@@ -82,7 +96,6 @@ def _print_report(report: Report) -> None:
 
 
 ConfigPath = Annotated[Path, typer.Option("--config", "-c", help="Reviewed TOML configuration.")]
-JsonFlag = Annotated[bool, typer.Option("--json", help="Emit machine-readable JSON on stdout.")]
 
 
 def _json(value: object) -> None:
@@ -121,6 +134,7 @@ def _capture(config: Config, include_definitions: bool = False) -> Snapshot:
 @app.command()
 def inspect(config: ConfigPath, as_json: JsonFlag = False) -> None:
     """List and measure all tool definitions without invoking any tools."""
+    as_json = use_json(as_json)
     with _operation(as_json):
         settings = load_config(config)
         tokenizer = Tiktoken(settings.tokenizer)
@@ -152,6 +166,7 @@ def snapshot(
     as_json: JsonFlag = False,
 ) -> None:
     """Save discovery measurements and hashes. No tool calls or policy checks."""
+    as_json = use_json(as_json)
     with _operation(as_json):
         check_distinct_paths(output, [config], "snapshot")
         result = _capture(load_config(config), include_definitions)
@@ -212,6 +227,7 @@ def diff(
     as_json: JsonFlag = False,
 ) -> None:
     """Compare two snapshots offline. Changes alone do not fail this command."""
+    as_json = use_json(as_json)
     with _operation(as_json):
         _comparison(
             compare(read_snapshot(baseline), read_snapshot(current)), as_json, checking=False
@@ -231,6 +247,7 @@ def check(
     as_json: JsonFlag = False,
 ) -> None:
     """Enforce configured budgets. Exit 0 on pass, 1 on violations, 2 on errors."""
+    as_json = use_json(as_json)
     with _operation(as_json):
         settings = load_config(config)
         policy = settings.budgets
@@ -273,6 +290,7 @@ def benchmark(
     as_json: JsonFlag = False,
 ) -> None:
     """Run the synthetic search prototype. Exit 0 on pass, 1 on regression, 2 on errors."""
+    as_json = use_json(as_json)
     with _operation(as_json):
         if csv_output is not None:
             check_distinct_paths(csv_output, [config], "CSV")
@@ -319,6 +337,7 @@ def workload_run(
     as_json: JsonFlag = False,
 ) -> None:
     """Execute configured scenarios on an explicit MCP server. Exit 0 pass, 1 fail, 2 error."""
+    as_json = use_json(as_json)
     with _operation(as_json):
         if not allow_calls:
             raise InspectionError(
@@ -360,6 +379,7 @@ def workload_diff(
     as_json: JsonFlag = False,
 ) -> None:
     """Compare two compatible workload JSON files offline without executing tools."""
+    as_json = use_json(as_json)
     with _operation(as_json):
         report = suite.compare_workloads(
             suite.read_workload_baseline(baseline),
@@ -404,6 +424,7 @@ def workload_check(
     as_json: JsonFlag = False,
 ) -> None:
     """Enforce workload correctness and budgets against a baseline. Exit 0/1/2."""
+    as_json = use_json(as_json)
     with _operation(as_json):
         if current is None and not allow_calls:
             raise InspectionError(
