@@ -26,8 +26,10 @@ semantics, absent evidence, incompatibility or execution failure.
 ## Identity and trust
 
 The required integer benchmark_version 2 jointly versions extraction,
-assertion, composition and aggregation. Bump for incompatible interpretation,
-even without a schema change. Only a fresh run creates this evidence.
+assertion, composition and aggregation. Bump for incompatible changes to the common artifact meaning, even
+without a schema change. A scoped extraction behavior change can instead
+invalidate that extractor's fingerprint; the tree projection below is
+such a change. Only a fresh run creates this evidence.
 Reject v1, missing and unknown versions on either side. Archive historical
 measurements and invalidate both CI caches. No flag conversion is sound.
 
@@ -36,7 +38,9 @@ encoding and measurement scheme, allowed tool set, repetitions and warmups,
 ordered scenarios, tools, sizes and expanded calls, canonical extractors,
 assertions with defaults, selected manifest entries, named secondary checks
 and parity policy. Canonical JSON sorts object keys and preserves array order.
-Reject ambiguous line prefixes. Server revisions, SDK and protocol versions
+Reject ambiguous line prefixes. The argument preflight checks the final ordered call sequence of each size
+before execution or offline validation. An explicit duplicate opt-in does
+not change call identity. Server revisions, SDK and protocol versions
 may differ and must be visible. Connection details and operational timeouts
 do not identify the logical workload. Budgets are replaceable policy.
 
@@ -60,6 +64,12 @@ catalog coverage, call shape and derivable cardinalities for successful
 trials including secondary checks. Use unrounded counts for policy. Reject
 inconsistent flags even if the top-level result appears coherent.
 
+Channel checks are performed for each live call. Format 2 records only
+aggregate trial metrics: a parity-only JSON channel may have as few as one
+structured byte per call, whereas the structured array adapter requires at
+least two. Both require positive aggregate token evidence for the number of
+calls. These bounds cannot reconstruct per-call contents from saved totals.
+
 Only use measurements from trusted, immutable producers. Offline validation
 cannot authenticate a file, recover discarded response values, prove content
 stability, or identify the actual remote endpoint. A coordinated forgery or
@@ -71,5 +81,12 @@ After resolving each size, group primary and additional checks by effective
 extractor options. Disjoint paths or adapters remain independent. Reject
 incompatible counts before startup. For a required nonempty list also check
 shared field constraints, ordered positions and identifiers on the same
-column. No general satisfiability guarantee is implied. Existing format 2
-fingerprints and interpretation of valid measurements remain unchanged.
+column. No general satisfiability guarantee is implied.
+
+Tree projection now reserves its computed output names and fails on
+collisions rather than overwriting source fields. The effective names and
+the no-overwrite policy are in the extraction fingerprint. This invalidates
+pre-change tree measurements under `workload check`, including trees in
+secondary checks, without migrating their missing evidence or changing
+unrelated format 2 fingerprints. Regenerate both sides from the actual
+fixture. `workload diff` remains descriptive and gives no PASS verdict.

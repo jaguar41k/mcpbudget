@@ -47,11 +47,17 @@ jobs:
         run: uv sync --locked --no-dev
       - name: Prepare tokenizer data
         run: uv run --locked --no-dev python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
-      - name: Run synthetic correctness-aware workload gate
+      - name: Run legacy synthetic workload smoke test
         run: |
           uv run --locked --no-dev mcpbudget benchmark -c examples/workload.toml \
             --allow-calls --revision baseline --csv workload-report.csv \
             --json > workload-report.json
+      - name: Compare measured workload with the reviewed baseline
+        run: |
+          uv run --locked --no-dev mcpbudget workload check -c examples/workload-gate.toml \
+            --baseline examples/workload-gate-baseline.json --allow-calls \
+            --output workload-current.json --omit-timing \
+            --json > workload-gate-report.json
       - name: Keep the workload reports even on regression failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -60,5 +66,7 @@ jobs:
           path: |
             workload-report.json
             workload-report.csv
+            workload-current.json
+            workload-gate-report.json
           if-no-files-found: error
           retention-days: 7

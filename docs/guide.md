@@ -195,6 +195,7 @@ sizes = [1, 10, 25, 50, 100]              # strictly increasing positive ints
 arguments = { path = "/fixtures/flat-{size}" }
 # size_arg = "limit"                      # optional integer argument set to size
 # pages = [{ page_idx = 0 }, { page_idx = 1 }]  # optional multi-page call overlays
+# allow_duplicate_calls = true  # only for intentionally identical call sequences
 
 [scenarios.extract]
 adapter = "text_lines"                    # "structured_json" | "text_json" | "text_lines"
@@ -209,15 +210,35 @@ required_fields = ["name", "type"]
 manifest_key = "flat_names"
 ```
 
+### Argument preflight
+
+`{size}` is replaced in string values in both `arguments` and `pages`.
+`{page}` is replaced in page overlays only, with a zero-based index. Overlays can
+still intentionally replace ordinary base arguments. If a surviving base
+argument contains `{page}`, move it to the relevant overlays. Do not define a
+`size_arg` key anywhere else: it is reserved for the injected integer. To use
+fixed per-page values instead, remove `size_arg` and define the values in
+`pages`. Different sizes must produce different **ordered** sequences of calls
+by default. Use `allow_duplicate_calls = true` only when intentionally measuring
+identical requests at multiple sizes. It does not bypass key or template checks.
+The same preflight runs live and offline; no arguments are silently rewritten.
+
 ## 5. Declarative assertions & extraction adapters
 
 MCPBudget never evaluates Python expressions, shell strings, or arbitrary user regexes:
 
 | Adapter | Input source | Supported options |
 | --- | --- | --- |
-| `structured_json` | `CallToolResult.structured_content` | `path` (list of nested object keys; empty for root array), `flatten_children`, `name_field` |
-| `text_json` | Concatenated `TextContent` blocks parsed as strict JSON | `path`, `flatten_children` (flattens recursive trees adding `path`, `parent`, `depth`), `name_field` |
+| `structured_json` | `CallToolResult.structured_content` | `path` (list of nested object keys; empty for root array), `flatten_children`, `name_field`, `tree_metadata_fields` |
+| `text_json` | Concatenated `TextContent` blocks parsed as strict JSON | `path`, `flatten_children`, `name_field`, `tree_metadata_fields` |
 | `text_lines` | Lines of `TextContent` blocks | `prefix_tags` (maps prefix -> `type`), `ignore_prefixes`, `ignore_blank`, `stop_at_blank`, `trailing_size` (parses right-aligned size suffix into `size_text`) |
+
+A tree projection adds computed `path`, `parent` and `depth` without changing
+the remaining source fields. An existing field using a computed name fails
+with `extract:tree_metadata_collision` even if both values happen to agree.
+Choose distinct output names to keep and assert both sets of fields:
+`tree_metadata_fields = { path = "tree_path", parent = "tree_parent", depth = "tree_depth" }`.
+Update any assertions and manifests that refer to the computed fields.
 
 Assertion fields under `[scenarios.assert]`:
 * `count_equals_size`, `expected_count`: exact record count (`"count"`).
@@ -229,7 +250,7 @@ Assertion fields under `[scenarios.assert]`:
 * `manifest_key`: resolves and strictly validates `manifest["scenarios"][manifest_key][str(size)]` for `expected_count`, `expected_ids`, `exact_records`, and `expected_total_ids` before execution.
 * `cross_page_unique`, `expected_total_ids`: validates zero duplicate IDs across calls (`"cross_page_duplicates"`) and full union completeness (`"cross_page_completeness"`). `expected_total_ids` is always enforced when configured (including on single-call workloads without `cross_page_unique`).
 * Optional secondary checks (`[[scenarios.checks]]`) evaluate additional `extract` + `assert` contracts on the same tool response (e.g., validating both `entities` and `relations` on a graph response).
-* Optional `require_text_structured_equivalence = true` (default `false`) opts into verifying that `content[].text` parses as strict JSON equal to `structuredContent`; it is never forced universally so tools with intentionally distinct text summaries and structured payloads remain supported.
+* Optional `require_text_structured_equivalence = true` (default `false`) opts into verifying that `content[].text` parses as strict JSON equal to `structuredContent`; it is never forced universally so tools with intentionally distinct text summaries and structured payloads remain supported. Parity accepts non-null JSON values (including one-byte numbers) and does not make JSON adapters accept scalars. Under this contract, `structuredContent: null` still counts as absent; an explicit `{}`, `[]`, `false`, or JSON string `""` does not.
 
 Selected manifest entries must be nonempty. Inline and manifest constraints
 apply together. Duplicated definitions must agree, including list order.
@@ -261,6 +282,13 @@ an empty list. Require a count or expected IDs to enforce completeness.
 
 * **Catalog snapshots (`snapshot_version = 1`):** Compare compatible snapshots on `server_id`, `fixture_id`, `protocol_version`, `transport`, `tokenizer`, `encoding`, `serialization`, `measurement`, `sdk_version`, and differing non-null `server_name`. Equal-token schema edits are detected via per-tool `sha256` digests (`status = "changed"`).
 * **Workload baselines (`benchmark_version = 2`):** Live runs and offline `workload check` share a single deterministic `WorkloadExecutionPlan`. Offline checks validate **both** `--baseline` and `--current` against the current TOML configuration across `benchmark_version`, `server_id`, `fixture_id`, `fixture_fingerprint`, `transport`, allowed tools, repetitions, warmups, tokenizer version, `encoding`, `serialization`, `measurement`, and per-scenario `name`, `tool`, `sizes`, `call_count`, `canonical_arguments` (including pagination overlays), `extract_fingerprint`, and `assert_fingerprint`. Changing assertions, extractors, arguments, sizes, or scenario names while reusing older artifacts fails closed with exit `2` (`incompatible`) instead of inheriting a stale `PASS`. Intentional budget-only policy changes remain compatible with recorded measurements.
+* **Tree extraction migration:** Format 2 and its schema stay the same, but the
+  tree extraction contract has a new fingerprint because old evidence could
+  silently reflect overwritten data. Regenerate **both** artifacts and invalidate
+  cached runs for workloads with `flatten_children` in primary or secondary
+  checks. Historical reports are still readable with `workload diff` and have
+  no policy verdict. Valid non-tree fingerprints remain unchanged. V1 and
+  unknown workload versions still fail closed.
 * **Artifact integrity & trust boundary:** `read_workload_baseline` enforces 1:1 size-to-result invariants, unique scenario names, strict numeric ranges, finite nonnegative timing statistics, and consistent pass/correctness/error flags (malformed artifacts return exit `2` with structured JSON error). Structural validation does not cryptographically authenticate externally supplied artifacts.
 * **Configured arguments in workload JSON:** Workload JSON artifacts store configured `canonical_arguments` for contract verification even though raw responses are omitted; use synthetic, non-sensitive arguments only.
 * **Trial stability vs. median budgeting:** `deterministic_across_trials` requires both identical byte/token metrics (`size_stable_across_trials`) and identical in-memory SHA-256 digests of canonical serialized responses (`content_stable_across_trials`). Budgets evaluate the nearest-rank median (`response_tokens_median`), not worst-case trials, and evaluate `max_tokens_per_useful_result` on exact unrounded rational ratios (`Fraction`).
@@ -272,7 +300,23 @@ an empty list. Require a count or expected IDs to enforce completeness.
 
 ## 8. GitHub Actions integration
 
-See [.github/workflows/context-budget.yml](../.github/workflows/context-budget.yml) and [.github/workflows/ci.yml](../.github/workflows/ci.yml):
+See [.github/workflows/context-budget.yml](../.github/workflows/context-budget.yml) and [.github/workflows/ci.yml](../.github/workflows/ci.yml).
+
+The workload job keeps the original synthetic benchmark smoke test and
+compares a new live measurement against
+[`examples/workload-gate-baseline.json`](../examples/workload-gate-baseline.json).
+The job writes the current measurement and comparison separately and never
+regenerates the reference. For an intentional baseline change, measure to a
+separate candidate, inspect the diff, and only then replace and review the
+reference in the same code review:
+
+```sh
+uv run --locked mcpbudget workload run -c examples/workload-gate.toml \
+  --allow-calls --omit-timing --output workload-candidate.json
+uv run --locked mcpbudget workload diff examples/workload-gate-baseline.json workload-candidate.json
+```
+
+The catalog job uses a separate reference:
 
 ```yaml
 - name: Enforce catalog budget

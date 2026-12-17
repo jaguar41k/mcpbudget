@@ -1,0 +1,38 @@
+# Only the bundled deterministic local stdio server is used.
+version = 1
+server_id = "workload-gate"
+revision = "synthetic-v1"
+synthetic = true
+
+[server]
+transport = "stdio"
+command = "python"
+args = ["examples/workload_gate_server.py"]
+
+[tokenizer]
+encoding = "o200k_base"
+
+[workload]
+fixture_id = "workload-gate-v1"
+allowed_tools = ["list_items"]
+repetitions = 2
+warmup_runs = 0
+
+[budgets]
+max_growth_tokens = 0
+
+[[scenarios]]
+name = "items"
+tool = "list_items"
+sizes = [2, 4]
+size_arg = "limit"
+require_text_structured_equivalence = true
+
+[scenarios.extract]
+adapter = "structured_json"
+path = ["items"]
+
+[scenarios.assert]
+count_equals_size = true
+unique_ids = true
+required_fields = ["id", "value"]

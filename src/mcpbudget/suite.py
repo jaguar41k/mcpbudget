@@ -147,6 +147,7 @@ class ScenarioConfig(_Strict):
     arguments: dict[str, Any] = Field(default_factory=dict)
     size_arg: str | None = Field(default=None, min_length=1)
     pages: list[dict[str, Any]] | None = Field(default=None, min_length=1, max_length=50)
+    allow_duplicate_calls: bool = False
     extract: ExtractConfig
     assertions: AssertionSpec = Field(alias="assert")
     checks: list[SecondaryCheckConfig] = Field(default_factory=list, max_length=10)
@@ -276,16 +277,42 @@ def _substitute_placeholders(value: Any, *, size: int, page_index: int | None = 
     return value
 
 
+def _has_unresolved_page(value: Any) -> bool:
+    if isinstance(value, str):
+        return "{page}" in value
+    if isinstance(value, list):
+        return any(_has_unresolved_page(child) for child in value)
+    if isinstance(value, dict):
+        return any(_has_unresolved_page(child) for child in value.values())
+    return False
+
+
 def _build_call_arguments(scenario: ScenarioConfig, size: int) -> list[dict[str, Any]]:
     base = _substitute_placeholders(scenario.arguments, size=size)
     if scenario.size_arg is not None:
+        if scenario.size_arg in base or any(
+            scenario.size_arg in page for page in scenario.pages or []
+        ):
+            raise InspectionError(
+                "config",
+                f"Scenario '{scenario.name}': size_arg must not also be set in arguments or pages.",
+            )
         base[scenario.size_arg] = size
-    if scenario.pages is None:
-        return [base]
-    calls: list[dict[str, Any]] = []
-    for idx, page_overlay in enumerate(scenario.pages):
-        merged = {**base, **_substitute_placeholders(page_overlay, size=size, page_index=idx)}
-        calls.append(merged)
+
+    calls = (
+        [base]
+        if scenario.pages is None
+        else [
+            {**base, **_substitute_placeholders(overlay, size=size, page_index=index)}
+            for index, overlay in enumerate(scenario.pages)
+        ]
+    )
+    if any(_has_unresolved_page(call) for call in calls):
+        raise InspectionError(
+            "config",
+            f"Scenario '{scenario.name}': unresolved {{page}} in effective arguments. "
+            "Put the template in a page override.",
+        )
     return calls
 
 
@@ -411,9 +438,18 @@ def _resolve_manifest_entry(
     return _resolve_manifest_entry_for_spec(manifest, scenario.assertions, size)
 
 
+def _extract_contract(extract: ExtractConfig) -> dict[str, Any]:
+    """Describe the effective extractor; do not reuse pre-fix tree evidence."""
+    options = extract.model_dump(exclude={"tree_metadata_fields"})
+    if extract.flatten_children is not None:
+        options["tree_metadata_policy"] = "no-overwrite-v1"
+        options["tree_metadata_fields"] = extract.metadata_names().model_dump()
+    return options
+
+
 def _projection_key(extract: ExtractConfig) -> str:
-    """Compare effective options without changing format 2 fingerprints."""
-    options = extract.model_dump()
+    """Compare effective options without changing unrelated format 2 fingerprints."""
+    options = _extract_contract(extract)
     if extract.flatten_children is None:
         options.pop("name_field")
     if extract.adapter != "text_lines":
@@ -453,7 +489,7 @@ def build_workload_plan(
                 for size in scenario.sizes
             }
             secondary_extract_payload.append(
-                {"name": check.name, "extract": check.extract.model_dump()}
+                {"name": check.name, "extract": _extract_contract(check.extract)}
             )
             secondary_assert_payload.append(
                 {
@@ -474,14 +510,14 @@ def build_workload_plan(
                 )
 
         if not scenario.checks and not scenario.require_text_structured_equivalence:
-            extract_fp = _sha256_canonical(scenario.extract.model_dump())
+            extract_fp = _sha256_canonical(_extract_contract(scenario.extract))
             assert_fp = _sha256_canonical(
                 {"spec": scenario.assertions.model_dump(), "manifest": manifest_slice}
             )
         else:
             extract_fp = _sha256_canonical(
                 {
-                    "primary": scenario.extract.model_dump(),
+                    "primary": _extract_contract(scenario.extract),
                     "checks": secondary_extract_payload,
                 }
             )
@@ -497,10 +533,19 @@ def build_workload_plan(
             )
 
         size_plans: list[PlannedSize] = []
+        first_size_by_call_sequence: dict[str, int] = {}
         for size in scenario.sizes:
             # Send the same map ordering we fingerprint, including nested arguments.
             calls = json.loads(canonical_json(_build_call_arguments(scenario, size)))
             canonical_args = canonical_json(calls[0] if len(calls) == 1 else calls)
+            previous_size = first_size_by_call_sequence.setdefault(canonical_args, size)
+            if previous_size != size and not scenario.allow_duplicate_calls:
+                raise InspectionError(
+                    "config",
+                    f"Scenario '{scenario.name}': sizes {previous_size} and {size} resolve to "
+                    "identical call sequences. Use distinct arguments or set "
+                    "allow_duplicate_calls.",
+                )
             primary = compose_assertions(scenario.assertions, manifest_slice[str(size)], size)
             projections = {_projection_key(scenario.extract): [primary]}
             for secondary in per_size_secondary[size]:
@@ -1460,12 +1505,25 @@ def _verify_trial_evidence(trial: _Trial, scenario: PlannedScenario, size: Plann
             and spec.id_field in (spec.expected_values or {})
         ):
             raise InspectionError("baseline", "Duplicate fixed identifier in a successful trial.")
-        parity = scenario.require_text_structured_equivalence
-        if (
-            (parity or extract.adapter == "structured_json")
-            and trial.structured_bytes < 2 * size.call_count
-        ) or ((parity or extract.adapter == "text_json") and trial.text_tokens < size.call_count):
-            raise InspectionError("baseline", "Required channel metrics missing.")
+    if trial.errors:
+        return
+
+    # Successful extraction/equality is checked for each live call, before aggregation.
+    # An offline v2 trial persists totals, not the original bodies or per-call sizes.
+    # Enforce observable lower bounds without treating one-byte JSON numbers as missing.
+    adapters = {extract.adapter for _, extract, _, _ in observations}
+    require_array = "structured_json" in adapters
+    require_structured = scenario.require_text_structured_equivalence or require_array
+    require_text = scenario.require_text_structured_equivalence or "text_json" in adapters
+    minimum_structured_bytes = (2 if require_array else 1) * size.call_count
+    if (
+        require_structured
+        and (
+            trial.structured_tokens < size.call_count
+            or trial.structured_bytes < minimum_structured_bytes
+        )
+    ) or (require_text and trial.text_tokens < size.call_count):
+        raise InspectionError("baseline", "Required channel metrics missing.")
 
 
 def ensure_artifact_matches_plan(

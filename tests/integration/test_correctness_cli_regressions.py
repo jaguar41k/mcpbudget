@@ -113,9 +113,11 @@ def test_c1_offline_check_rejects_changed_scenario_name_tool_sizes_args_and_extr
         _assert_exit2_json_error(proc, "incompatible")
 
 
-def test_c1_offline_check_allows_intentional_budget_only_policy_changes(tmp_path: Path) -> None:
-    (tmp_path / "manifest.json").write_bytes((FS_BENCH / "manifest.json").read_bytes())
-    orig_toml = (FS_BENCH / "workload.toml").read_text(encoding="utf-8")
+def test_c1_offline_check_allows_intentional_budget_only_policy_changes(
+    tmp_path: Path, unaffected_filesystem_v2: tuple[Path, Path]
+) -> None:
+    cfg, baseline = unaffected_filesystem_v2
+    orig_toml = cfg.read_text(encoding="utf-8")
     # Tighten absolute budget so existing compatible artifact fails with exit 1 (budget), not 2.
     tight_toml = orig_toml.replace(
         "max_growth_percent = 5.0",
@@ -129,9 +131,9 @@ def test_c1_offline_check_allows_intentional_budget_only_policy_changes(tmp_path
         "-c",
         "tight.toml",
         "--baseline",
-        FS_BASELINE,
+        baseline,
         "--current",
-        FS_BASELINE,
+        baseline,
         "--json",
     )
     assert proc_fail.returncode == 1, (proc_fail.stdout, proc_fail.stderr)
@@ -148,9 +150,9 @@ def test_c1_offline_check_allows_intentional_budget_only_policy_changes(tmp_path
         "-c",
         "loose.toml",
         "--baseline",
-        FS_BASELINE,
+        baseline,
         "--current",
-        FS_BASELINE,
+        baseline,
         "--json",
     )
     assert proc_pass.returncode == 0, (proc_pass.stdout, proc_pass.stderr)
@@ -160,8 +162,11 @@ def test_c1_offline_check_allows_intentional_budget_only_policy_changes(tmp_path
 # --- C4 & C11: Malformed artifacts return exit 2 with structured JSON error ---
 
 
-def test_c4_empty_results_and_missing_row_return_exit_2_json(tmp_path: Path) -> None:
-    orig_data = json.loads((FS_BASELINE).read_text(encoding="utf-8"))
+def test_c4_empty_results_and_missing_row_return_exit_2_json(
+    tmp_path: Path, unaffected_filesystem_v2: tuple[Path, Path]
+) -> None:
+    cfg, baseline = unaffected_filesystem_v2
+    orig_data = json.loads((baseline).read_text(encoding="utf-8"))
 
     empty_data = copy.deepcopy(orig_data)
     for sc in empty_data["scenarios"]:
@@ -174,7 +179,7 @@ def test_c4_empty_results_and_missing_row_return_exit_2_json(tmp_path: Path) -> 
         "workload",
         "check",
         "-c",
-        FS_BENCH / "workload.toml",
+        cfg,
         "--baseline",
         empty_file,
         "--current",
@@ -193,9 +198,9 @@ def test_c4_empty_results_and_missing_row_return_exit_2_json(tmp_path: Path) -> 
         "workload",
         "check",
         "-c",
-        FS_BENCH / "workload.toml",
+        cfg,
         "--baseline",
-        FS_BASELINE,
+        baseline,
         "--current",
         missing_file,
         "--json",
@@ -203,8 +208,11 @@ def test_c4_empty_results_and_missing_row_return_exit_2_json(tmp_path: Path) -> 
     _assert_exit2_json_error(proc_missing, "baseline")
 
 
-def test_c11_malformed_timing_string_rejected_before_csv_write(tmp_path: Path) -> None:
-    bad_data = json.loads((FS_BASELINE).read_text(encoding="utf-8"))
+def test_c11_malformed_timing_string_rejected_before_csv_write(
+    tmp_path: Path, unaffected_filesystem_v2: tuple[Path, Path]
+) -> None:
+    cfg, baseline = unaffected_filesystem_v2
+    bad_data = json.loads((baseline).read_text(encoding="utf-8"))
     sc_name = bad_data["scenarios"][0]["name"]
     bad_data["timing"]["scenarios"][sc_name]["1"]["round_trip_ms"]["p50"] = "=1+1"
     bad_file = tmp_path / "timing_formula.json"
@@ -216,9 +224,9 @@ def test_c11_malformed_timing_string_rejected_before_csv_write(tmp_path: Path) -
         "workload",
         "check",
         "-c",
-        FS_BENCH / "workload.toml",
+        cfg,
         "--baseline",
-        FS_BASELINE,
+        baseline,
         "--current",
         bad_file,
         "--csv",

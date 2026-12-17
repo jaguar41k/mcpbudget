@@ -159,6 +159,20 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
 
+class TreeMetadataFields(_Strict):
+    """Output names reserved for the three computed tree metadata fields."""
+
+    path: str = Field(default="path", min_length=1)
+    parent: str = Field(default="parent", min_length=1)
+    depth: str = Field(default="depth", min_length=1)
+
+    @model_validator(mode="after")
+    def require_distinct_names(self) -> Self:
+        if len({self.path, self.parent, self.depth}) != 3:
+            raise ValueError("Tree metadata field names must be distinct")
+        return self
+
+
 class ExtractConfig(_Strict):
     """Explicit adapter defining how records are extracted from an MCP CallToolResult."""
 
@@ -166,6 +180,7 @@ class ExtractConfig(_Strict):
     path: list[str] = Field(default_factory=list)
     flatten_children: str | None = Field(default=None, min_length=1)
     name_field: str = Field(default="name", min_length=1)
+    tree_metadata_fields: TreeMetadataFields | None = None
     prefix_tags: dict[str, str] = Field(default_factory=dict)
     ignore_prefixes: list[str] = Field(default_factory=list)
     ignore_blank: bool = True
@@ -185,7 +200,20 @@ class ExtractConfig(_Strict):
         else:
             if self.prefix_tags or self.ignore_prefixes or self.stop_at_blank or self.trailing_size:
                 raise ValueError("Line-parsing options apply only to text_lines adapter")
+        if self.flatten_children is None:
+            if self.tree_metadata_fields is not None:
+                raise ValueError("tree_metadata_fields requires flatten_children")
+        else:
+            fields = self.metadata_names()
+            if {fields.path, fields.parent, fields.depth} & {
+                self.flatten_children,
+                self.name_field,
+            }:
+                raise ValueError("Tree metadata fields overlap the children or node name field")
         return self
+
+    def metadata_names(self) -> TreeMetadataFields:
+        return self.tree_metadata_fields or TreeMetadataFields()
 
 
 class AssertionSpec(_Strict):
@@ -425,31 +453,34 @@ def _walk_path(root: Any, path: list[str]) -> tuple[Any, bool]:
 
 
 def _flatten_tree(
-    nodes: list[Any], children_key: str, name_field: str
-) -> tuple[list[dict[str, Any]], bool]:
-    """Flatten a nested JSON tree into records with path, parent, and depth fields."""
+    nodes: list[Any], children_key: str, name_field: str, fields: TreeMetadataFields
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Project the tree without mutating source records or overwriting source fields."""
+    metadata_names = {fields.path, fields.parent, fields.depth}
     flat: list[dict[str, Any]] = []
     stack: list[tuple[Any, str, int]] = [(node, "", 0) for node in reversed(nodes)]
     while stack:
         node, parent, depth = stack.pop()
         if not isinstance(node, dict):
-            return [], False
+            return [], ["extract:invalid_tree"]
+        if metadata_names.intersection(node):
+            return [], ["extract:tree_metadata_collision"]
         raw_name = node.get(name_field)
         if not isinstance(raw_name, str) or not raw_name:
-            return [], False
+            return [], ["extract:invalid_tree"]
         rel_path = f"{parent}/{raw_name}" if parent else raw_name
         record = {key: value for key, value in node.items() if key != children_key}
-        record["path"] = rel_path
-        record["parent"] = parent
-        record["depth"] = depth
+        record[fields.path] = rel_path
+        record[fields.parent] = parent
+        record[fields.depth] = depth
         flat.append(record)
         children = node.get(children_key)
         if children is not None:
             if not isinstance(children, list):
-                return [], False
+                return [], ["extract:invalid_tree"]
             for child in reversed(children):
                 stack.append((child, rel_path, depth + 1))
-    return flat, True
+    return flat, []
 
 
 def _extract_json_records(
@@ -461,8 +492,9 @@ def _extract_json_records(
     if not isinstance(target, list):
         return [], ["extract:expected_array"]
     if config.flatten_children is not None:
-        flat, ok = _flatten_tree(target, config.flatten_children, config.name_field)
-        return (flat, []) if ok else ([], ["extract:invalid_tree"])
+        return _flatten_tree(
+            target, config.flatten_children, config.name_field, config.metadata_names()
+        )
     if not all(isinstance(item, dict) for item in target):
         return [], ["extract:expected_object_records"]
     return list(target), []

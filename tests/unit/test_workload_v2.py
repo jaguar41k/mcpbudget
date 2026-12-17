@@ -188,10 +188,11 @@ def test_decoded_numeric_contract(tmp_path: Path) -> None:
         assert (not a.check_text_structured_json_equivalence(response)) == equal
 
 
-def test_v2_matrix_and_invariants(tmp_path: Path) -> None:
-    bench = FIXTURES.parents[1] / "benchmarks" / "filesystem"
-    active = s.build_workload_plan(*s.load_suite_config(bench / "workload.toml"))
-    fresh = FIXTURES / "filesystem-v2.json"
+def test_v2_matrix_and_invariants(
+    tmp_path: Path, unaffected_filesystem_v2: tuple[Path, Path]
+) -> None:
+    cfg, fresh = unaffected_filesystem_v2
+    active = s.build_workload_plan(*s.load_suite_config(cfg))
     files = [*sorted((FIXTURES / "legacy").glob("*.json")), fresh]
     assert len(files) == 5
 
@@ -317,7 +318,7 @@ assert={expected_count=2}
 
 def test_shared_extractors_per_size(tmp_path: Path) -> None:
     cfg = (
-        CONFIG.replace("sizes=[1]", "sizes=[1,2]")
+        CONFIG.replace("sizes=[1]", "sizes=[1,2]").replace("DEMO_ONLY", "DEMO_ONLY-{size}")
         + """
 [[scenarios.checks]]
 name="other"
@@ -368,3 +369,71 @@ def test_shared_record_constraints() -> None:
     ):
         with pytest.raises(InspectionError):
             check(pair)
+
+
+def test_prefixed_tree_contract_requires_fresh_evidence() -> None:
+    bench = FIXTURES.parents[1] / "benchmarks" / "filesystem"
+    active = s.build_workload_plan(*s.load_suite_config(bench / "workload.toml"))
+    historical = s.read_workload_baseline(FIXTURES / "filesystem-v2.json")
+    # Old measurements remain readable for historical diff, with no PASS verdict.
+    assert s.compare_workloads(historical, historical)["passed"] is None
+    with pytest.raises(InspectionError, match="extraction contract differs") as failure:
+        s.ensure_artifact_matches_plan(historical, active, label="baseline")
+    assert failure.value.code == "incompatible"
+
+
+def test_tree_metadata_mapping_is_part_of_each_extraction_contract(tmp_path: Path) -> None:
+    tree = CONFIG.replace('adapter="text_json"', 'adapter="text_json"\nflatten_children="children"')
+    entry = {"expected_count": 1}
+    default = plan(tmp_path, entry, tree).scenarios[0]
+    assert (
+        default.extract_fingerprint
+        == plan(
+            tmp_path,
+            entry,
+            tree.replace(
+                'flatten_children="children"',
+                (
+                    'flatten_children="children"\n'
+                    'tree_metadata_fields={path="path",parent="parent",depth="depth"}'
+                ),
+            ),
+        )
+        .scenarios[0]
+        .extract_fingerprint
+    )
+    prefix = 'tree_metadata_fields={path="tree_path",parent="tree_parent",depth="tree_depth"}'
+    renamed = plan(
+        tmp_path,
+        entry,
+        tree.replace('flatten_children="children"', ('flatten_children="children"\n' + prefix)),
+    ).scenarios[0]
+    assert default.extract_fingerprint != renamed.extract_fingerprint
+    assert default.assert_fingerprint == renamed.assert_fingerprint
+    child = (
+        '\n[[scenarios.checks]]\nname="child"\n'
+        'extract={adapter="text_json",flatten_children="children"}\nassert={}\n'
+    )
+    renamed_child = child.replace(
+        'flatten_children="children"', ('flatten_children="children",' + prefix)
+    )
+    assert (
+        plan(tmp_path, entry, CONFIG + child).scenarios[0].extract_fingerprint
+        != plan(tmp_path, entry, CONFIG + renamed_child).scenarios[0].extract_fingerprint
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'tree_metadata_fields={path="same",parent="same"}',
+        'tree_metadata_fields={path="children"}',
+        'tree_metadata_fields={path="name"}',
+    ],
+)
+def test_tree_metadata_requires_distinct_unused_names(tmp_path: Path, extra: str) -> None:
+    cfg = CONFIG.replace(
+        'adapter="text_json"', f'adapter="text_json"\nflatten_children="children"\n{extra}'
+    )
+    with pytest.raises(InspectionError):
+        plan(tmp_path, {"expected_count": 1}, cfg)
