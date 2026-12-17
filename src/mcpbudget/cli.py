@@ -15,7 +15,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from . import package_version, suite, workload
+from . import _plan_report, package_version, suite, workload
 from ._cli_usage import JsonUsageGroup, inherit_json, use_json
 from ._io import check_distinct_paths
 from .config import Config, load_config
@@ -34,11 +34,14 @@ workload_app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,
-    help="Run and compare generalized correctness-aware MCP response workloads.",
+    help="Plan, run and compare generalized correctness-aware MCP response workloads.",
 )
 app.add_typer(workload_app, name="workload")
 
 JsonFlag = Annotated[bool, typer.Option("--json", help="Emit machine-readable JSON on stdout.")]
+StrictPlanFlag = Annotated[
+    bool, typer.Option("--strict", help="Reject local plan warnings about reliability.")
+]
 
 
 def _print_version(show: bool) -> None:
@@ -310,6 +313,29 @@ def _check_distinct_paths(target: Path, protected: list[Path], label: str) -> No
     check_distinct_paths(target, protected, label)
 
 
+@workload_app.command("plan")
+def workload_plan(
+    config: ConfigPath,
+    strict: StrictPlanFlag = False,
+    show_arguments: Annotated[
+        bool, typer.Option("--show-arguments", help="Include configured tool arguments in JSON.")
+    ] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Preview a workload without contacting its MCP server. Exit 0 accepted, 2 rejected."""
+    as_json = use_json(as_json)
+    with _operation(as_json):
+        if show_arguments and not as_json:
+            raise InspectionError("config", "--show-arguments requires --json.")
+        report = _plan_report.report(config, strict=strict, show_arguments=show_arguments)
+        if as_json:
+            _json(report)
+        else:
+            typer.echo(_plan_report.render(report))
+        if not report["valid"]:
+            raise typer.Exit(2)
+
+
 @workload_app.command("run")
 def workload_run(
     config: ConfigPath,
@@ -335,6 +361,7 @@ def workload_run(
         bool,
         typer.Option("--omit-timing", help="Omit volatile timing metadata from JSON output."),
     ] = False,
+    strict: StrictPlanFlag = False,
     as_json: JsonFlag = False,
 ) -> None:
     """Execute configured scenarios on an explicit MCP server. Exit 0 pass, 1 fail, 2 error."""
@@ -351,6 +378,7 @@ def workload_run(
                 csv_output, [config] + ([output] if output is not None else []), "CSV"
             )
         plan, paths = suite.prepare_workload(config)
+        suite.require_valid_plan(plan, strict=strict)
         protected = list(paths)
         if output is not None:
             _check_distinct_paths(output, protected, "JSON")
@@ -420,6 +448,7 @@ def workload_check(
         bool,
         typer.Option("--omit-timing", help="Omit volatile timing metadata when saving --output."),
     ] = False,
+    strict: StrictPlanFlag = False,
     as_json: JsonFlag = False,
 ) -> None:
     """Enforce workload correctness and budgets against a baseline. Exit 0/1/2."""
@@ -439,6 +468,7 @@ def workload_check(
             )
 
         plan, paths = suite.prepare_workload(config)
+        suite.require_valid_plan(plan, strict=strict)
         protected = [*paths, baseline] + ([current] if current is not None else [])
         if output is not None:
             _check_distinct_paths(output, protected, "JSON")

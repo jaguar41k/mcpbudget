@@ -204,6 +204,23 @@ class WorkloadSuiteConfig(_Strict):
         return self
 
 
+@dataclass(frozen=True, slots=True)
+class PlanIssue:
+    code: str
+    severity: Literal["error", "warning", "info"]
+    message: str
+    hint: str
+    scenario: str | None = None
+    size: int | None = None
+    check: str | None = None
+
+
+class PlanRejected(InspectionError):
+    def __init__(self, issue: PlanIssue) -> None:
+        super().__init__("config", issue.message)
+        self.issue = issue
+
+
 _Model = TypeVar("_Model", bound=BaseModel)
 
 
@@ -299,6 +316,15 @@ class WorkloadExecutionPlan:
     max_response_bytes: int
     allowed_tools: tuple[str, ...]
     scenarios: tuple[PlannedScenario, ...]
+    issues: tuple[PlanIssue, ...]
+
+    @property
+    def pages(self) -> int:
+        return sum(size.call_count for scenario in self.scenarios for size in scenario.size_plans)
+
+    @property
+    def total_calls(self) -> int:
+        return self.pages * (self.repetitions + self.warmup_runs)
 
     @property
     def default_budget(self) -> WorkloadBudget:
@@ -357,9 +383,16 @@ def _build_call_arguments(scenario: ScenarioConfig, size: int) -> list[dict[str,
         if scenario.size_arg in base or any(
             scenario.size_arg in page for page in scenario.pages or []
         ):
-            raise InspectionError(
-                "config",
-                f"Scenario '{scenario.name}': size_arg must not also be set in arguments or pages.",
+            raise PlanRejected(
+                PlanIssue(
+                    "arguments.size_arg_conflict",
+                    "error",
+                    f"Scenario '{scenario.name}': size_arg must not also be set in "
+                    "arguments or pages.",
+                    "Remove the duplicate key from arguments and page overrides.",
+                    scenario.name,
+                    size,
+                )
             )
         base[scenario.size_arg] = size
 
@@ -372,10 +405,16 @@ def _build_call_arguments(scenario: ScenarioConfig, size: int) -> list[dict[str,
         ]
     )
     if any(_has_unresolved_page(call) for call in calls):
-        raise InspectionError(
-            "config",
-            f"Scenario '{scenario.name}': unresolved {{page}} in effective arguments. "
-            "Put the template in a page override.",
+        raise PlanRejected(
+            PlanIssue(
+                "arguments.unresolved_template",
+                "error",
+                f"Scenario '{scenario.name}': unresolved {{page}} in effective arguments. "
+                "Put the template in a page override.",
+                "Only values in explicit page overrides receive a page index.",
+                scenario.name,
+                size,
+            )
         )
     return calls
 
@@ -525,6 +564,65 @@ def _projection_key(extract: ExtractConfig) -> str:
     return canonical_json(options)
 
 
+def _quality_issues(
+    scenario: str, size: int, name: str, extract: ExtractConfig, spec: AssertionSpec
+) -> list[PlanIssue]:
+    issues = []
+    if spec.expected_count is None:
+        issues.append(
+            PlanIssue(
+                "assertions.completeness_not_verified",
+                "warning",
+                "Per-record checks alone do not rule out an empty or incomplete result.",
+                "Set an expected count, count_equals_size, exact records or expected IDs.",
+                scenario,
+                size,
+                name,
+            )
+        )
+    if extract.adapter == "text_lines" and extract.trailing_size and not extract.prefix_tags:
+        issues.append(
+            PlanIssue(
+                "extract.trailing_size_inactive",
+                "warning",
+                "trailing_size has no effect without prefix_tags.",
+                "Set prefix_tags or remove trailing_size.",
+                scenario,
+                size,
+                name,
+            )
+        )
+    return issues
+
+
+def _has_template_keys(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(
+            "{size}" in key or "{page}" in key or _has_template_keys(child)
+            for key, child in value.items()
+        )
+    return isinstance(value, list) and any(_has_template_keys(child) for child in value)
+
+
+def blocking_plan_issues(plan: WorkloadExecutionPlan, *, strict: bool) -> tuple[PlanIssue, ...]:
+    return tuple(
+        issue
+        for issue in plan.issues
+        if issue.severity == "error" or (strict and issue.severity == "warning")
+    )
+
+
+def require_valid_plan(plan: WorkloadExecutionPlan, *, strict: bool = False) -> None:
+    issues = blocking_plan_issues(plan, strict=strict)
+    if issues:
+        first = issues[0]
+        if first.severity == "warning":
+            raise InspectionError(
+                "strict_plan", f"Strict workload plan rejected: {first.code}. {first.hint}"
+            )
+        raise PlanRejected(first)
+
+
 def build_workload_plan(
     config: WorkloadSuiteConfig,
     manifest: dict[str, Any] | None,
@@ -536,8 +634,19 @@ def build_workload_plan(
     """
     encoding = resolve_encoding(config.tokenizer)
     planned_scenarios: list[PlannedScenario] = []
+    issues: list[PlanIssue] = []
 
     for scenario in config.scenarios:
+        if _has_template_keys(scenario.arguments) or _has_template_keys(scenario.pages):
+            issues.append(
+                PlanIssue(
+                    "arguments.literal_template_key",
+                    "warning",
+                    "Argument keys are literal; supported templates are only expanded in values.",
+                    "Use a template in an argument value or rename the key.",
+                    scenario.name,
+                )
+            )
         manifest_slice = {
             str(size): _resolve_manifest_entry(manifest, scenario, size) for size in scenario.sizes
         }
@@ -607,19 +716,42 @@ def build_workload_plan(
             calls = _build_call_arguments(scenario, size)
             canonical_args = canonical_json(calls[0] if len(calls) == 1 else calls)
             previous_size = first_size_by_call_sequence.setdefault(canonical_args, size)
-            if previous_size != size and not scenario.allow_duplicate_calls:
-                raise InspectionError(
-                    "config",
+            if previous_size != size:
+                issue = PlanIssue(
+                    "arguments.duplicate_call_sequence",
+                    "info" if scenario.allow_duplicate_calls else "error",
                     f"Scenario '{scenario.name}': sizes {previous_size} and {size} resolve to "
                     "identical call sequences. Use distinct arguments or set "
                     "allow_duplicate_calls.",
+                    "Keep allow_duplicate_calls only when the repetition is intentional.",
+                    scenario.name,
+                    size,
                 )
-            primary = compose_assertions(scenario.assertions, manifest_slice[str(size)], size)
+                if not scenario.allow_duplicate_calls:
+                    raise PlanRejected(issue)
+                issues.append(issue)
+            try:
+                primary = compose_assertions(scenario.assertions, manifest_slice[str(size)], size)
+            except InspectionError as exc:
+                raise PlanRejected(
+                    PlanIssue(
+                        "assertions.invalid_contract",
+                        "error",
+                        exc.message,
+                        "Check the inline assertions and resolved manifest constraints.",
+                        scenario.name,
+                        size,
+                        "primary",
+                    )
+                ) from None
+            issues.extend(
+                _quality_issues(scenario.name, size, "primary", scenario.extract, primary)
+            )
             projections = {_projection_key(scenario.extract): [primary]}
             for secondary in per_size_secondary[size]:
-                projections.setdefault(_projection_key(secondary.extract), []).append(
-                    secondary.assertions
-                )
+                extract, spec = secondary.extract, secondary.assertions
+                issues.extend(_quality_issues(scenario.name, size, secondary.name, extract, spec))
+                projections.setdefault(_projection_key(extract), []).append(spec)
             for specs in projections.values():
                 if len(specs) > 1:
                     validate_shared_projection(specs)
@@ -647,6 +779,18 @@ def build_workload_plan(
             )
         )
 
+    pages = sum(size.call_count for scenario in planned_scenarios for size in scenario.size_plans)
+    total = pages * (config.workload.repetitions + config.workload.warmup_runs)
+    if total > 10_000:
+        issues.append(
+            PlanIssue(
+                "workload.large_call_count",
+                "warning",
+                f"The plan contains {total} tools/call operations, including warmups.",
+                "Review the scope or reduce the number of sizes, pages or repetitions.",
+            )
+        )
+
     return WorkloadExecutionPlan(
         benchmark_version=BENCHMARK_VERSION,
         server_id=config.server_id,
@@ -667,6 +811,7 @@ def build_workload_plan(
         max_response_bytes=config.workload.max_response_bytes,
         allowed_tools=tuple(config.workload.allowed_tools),
         scenarios=tuple(planned_scenarios),
+        issues=tuple(issues),
     )
 
 
@@ -722,7 +867,7 @@ def _compile_workload(
 def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str]:
     """Compatibility loader for callers needing checked, editable input models."""
     inputs = _read_suite_inputs(path)
-    _compile_workload(*inputs)
+    require_valid_plan(_compile_workload(*inputs))
     return inputs
 
 
@@ -1240,6 +1385,7 @@ def execute_workload(
         raise InspectionError(
             "config", "Active workload execution requires explicit --allow-calls."
         )
+    require_valid_plan(plan)
     tokenizer = Tiktoken(plan.tokenizer.thaw())
     try:
         report = asyncio.run(_run_suite_async(plan, tokenizer))
