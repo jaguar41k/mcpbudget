@@ -5,10 +5,14 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from mcpbudget.inspection import canonical_json
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from mcpbudget.config import Count, Label
+from mcpbudget.inspection import MAX_CATALOG_BYTES, canonical_json
 from mcpbudget.models import InspectionError
+from mcpbudget.snapshots import MAX_FILE_BYTES, Identifier, _reject_json_constant, _unique
 from mcpbudget.suite import read_workload_baseline
 
 
@@ -227,11 +231,109 @@ def _measurement(path: Path) -> dict[str, Any]:
     return read_workload_baseline(path).to_payload()
 
 
-def _load(path: Path) -> dict[str, Any]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise VerificationError("Expected a JSON object in an inspection report.")
-    return data
+class _InspectTool(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    name: Identifier
+    bytes: int = Field(gt=0, le=MAX_CATALOG_BYTES)
+    tokens: Count
+    name_tokens: Count
+    description_tokens: Count
+    input_schema_tokens: Count
+    output_schema_tokens: Count
+
+
+class _InspectCatalog(BaseModel):
+    """The CLI inspect format, which contains no raw definitions or snapshot digests."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    format_version: int
+    server_id: Label
+    transport: Literal["stdio", "streamable_http"]
+    protocol_version: Identifier
+    sdk_version: Identifier
+    mcpbudget_version: Identifier
+    serialization: Literal["sdk-tool-array-v1"]
+    measurement: Literal["estimated_serialized_json"]
+    tokenizer: Identifier
+    encoding: Identifier
+    tool_count: Count
+    total_schema_tokens: Count
+    total_schema_bytes: int = Field(ge=2, le=MAX_CATALOG_BYTES)
+    tools: list[_InspectTool]
+
+
+def _read_catalog(path: Path) -> _InspectCatalog:
+    label = path.name
+    try:
+        with path.open("rb") as file:
+            raw = file.read(MAX_FILE_BYTES + 1)
+        _require(len(raw) <= MAX_FILE_BYTES, f"{label}: inspection report exceeds 32 MiB.")
+        data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique,
+            parse_constant=_reject_json_constant,
+        )
+    except VerificationError:
+        raise
+    except (OSError, ValueError, RecursionError, OverflowError):
+        raise VerificationError(f"{label}: cannot read a valid inspection JSON report.") from None
+    try:
+        report = _InspectCatalog.model_validate(data)
+    except ValidationError as exc:
+        # Keep a known field name, not a Pydantic rendering of untrusted data.
+        location = exc.errors(include_input=False, include_context=False)[0]["loc"]
+        field = (
+            location[0] if location and location[0] in _InspectCatalog.model_fields else "catalog"
+        )
+        raise VerificationError(f"{label}: invalid field {field}.") from None
+
+    _require(report.format_version == 1, f"{label}: unsupported inspection format_version.")
+    names = [tool.name for tool in report.tools]
+    _require(
+        len(names) == report.tool_count and names == sorted(set(names)),
+        f"{label}: inconsistent or duplicate tool inventory.",
+    )
+    # Match the canonical compact JSON array accounting in Snapshot: two
+    # brackets, one comma between adjacent definitions, then definition bytes.
+    size = 2 + sum(tool.bytes for tool in report.tools) + max(0, report.tool_count - 1)
+    _require(size == report.total_schema_bytes, f"{label}: inconsistent catalog byte total.")
+    # Tokenization runs over the complete array. It is not a sum of the
+    # separately tokenized definitions or fields, and bodies aren't retained.
+    _require(
+        report.total_schema_tokens <= report.total_schema_bytes,
+        f"{label}: total_schema_tokens exceeds catalog bytes.",
+    )
+    for tool in report.tools:
+        _require(
+            max(
+                tool.tokens,
+                tool.name_tokens,
+                tool.description_tokens,
+                tool.input_schema_tokens,
+                tool.output_schema_tokens,
+            )
+            <= tool.bytes,
+            f"{label}: individual token count exceeds definition bytes.",
+        )
+    return report
+
+
+def _verify_catalog_pair(upstream: _InspectCatalog, experimental: _InspectCatalog) -> None:
+    for field in (
+        "serialization",
+        "measurement",
+        "encoding",
+        "tokenizer",
+        "transport",
+        "protocol_version",
+        "sdk_version",
+    ):
+        _require(
+            getattr(upstream, field) == getattr(experimental, field),
+            f"Inspection catalogs use different {field}.",
+        )
 
 
 def _scenario_row(report: dict[str, Any], name: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -270,8 +372,9 @@ def _pct(delta: float, base: float) -> float:
 
 
 def summarize(out_dir: Path) -> None:
-    insp_up = _load(out_dir / "inspect-upstream.json")
-    insp_exp = _load(out_dir / "inspect-experimental.json")
+    insp_up = _read_catalog(out_dir / "inspect-upstream.json")
+    insp_exp = _read_catalog(out_dir / "inspect-experimental.json")
+    _verify_catalog_pair(insp_up, insp_exp)
     pag = _measurement(out_dir / "results-upstream-paginated.json")
     per_page = _measurement(out_dir / "results-upstream-per-page.json")
     single = _measurement(out_dir / "results-experimental-large.json")
@@ -422,12 +525,12 @@ def summarize(out_dir: Path) -> None:
         "mcpbudget_version": pag["mcpbudget_version"],
         "benchmark_version": pag["benchmark_version"],
         "catalog": {
-            "upstream_0_7_0_tools": insp_up["tool_count"],
-            "upstream_0_7_0_schema_tokens": insp_up["total_schema_tokens"],
-            "upstream_0_7_0_schema_bytes": insp_up["total_schema_bytes"],
-            "experimental_1500_tools": insp_exp["tool_count"],
-            "experimental_1500_schema_tokens": insp_exp["total_schema_tokens"],
-            "experimental_1500_schema_bytes": insp_exp["total_schema_bytes"],
+            "upstream_0_7_0_tools": insp_up.tool_count,
+            "upstream_0_7_0_schema_tokens": insp_up.total_schema_tokens,
+            "upstream_0_7_0_schema_bytes": insp_up.total_schema_bytes,
+            "experimental_1500_tools": insp_exp.tool_count,
+            "experimental_1500_schema_tokens": insp_exp.total_schema_tokens,
+            "experimental_1500_schema_bytes": insp_exp.total_schema_bytes,
         },
         "comparisons": comparisons,
         "negative_controls": neg_controls,
