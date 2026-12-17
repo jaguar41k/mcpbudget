@@ -84,7 +84,7 @@ def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
         "strict": strict,
         "server_verified": False,
         "call_kind": "tools/call",
-        "arguments_included": show_arguments,
+        "arguments_included": False,
     }
     try:
         plan, _ = suite.prepare_workload(path)
@@ -109,8 +109,14 @@ def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
     scopes = [_scope(plan, scenario, show_arguments) for scenario in plan.scenarios]
     pages = sum(scope["pages"] for scope in scopes)
     problems = suite.blocking_plan_issues(plan, strict=strict)
+    connection = plan.connection.thaw()
     result.update(
         valid=not problems,
+        arguments_included=show_arguments,
+        fixture_id=plan.fixture_id,
+        fixture_fingerprint=plan.fixture_fingerprint,
+        transport=plan.transport,
+        tokenizer_encoding=plan.encoding,
         scenario_count=len(scopes),
         workload_sizes=sum(scope["workload_sizes"] for scope in scopes),
         pages=pages,
@@ -119,7 +125,8 @@ def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
         estimated_calls=_calls(pages, plan),
         active_assertions=sum(scope["active_assertions"] for scope in scopes),
         limits={
-            "server_timeout_seconds": plan.connection.thaw().timeout_seconds,
+            "server_timeout_seconds": connection.timeout_seconds,
+            "discovery_max_pages": connection.max_pages,
             "request_timeout_seconds": plan.request_timeout_seconds,
             "max_response_bytes": plan.max_response_bytes,
             "max_total_calls": plan.max_total_calls,
@@ -151,7 +158,8 @@ def render(result: dict[str, Any]) -> str:
         if limits["max_total_duration_seconds"] is not None:
             lines.append(f"Duration budget: {limits['max_total_duration_seconds']} seconds.")
         lines.extend(
-            f"  {item['scenario']} ({item['tool']}): {item['workload_sizes']} sizes, "
+            f"  {item['scenario']} ({item['tool']}): sizes "
+            f"{', '.join(str(row['size']) for row in item['sizes'])}; "
             f"{item['pages']} pages, {item['estimated_calls']['total']} calls"
             for item in result["scenarios"]
         )

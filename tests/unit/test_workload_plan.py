@@ -1,9 +1,11 @@
 from dataclasses import FrozenInstanceError, replace
 from typing import Any
 
+import anyio
 import pytest
 
 from mcpbudget import assertions, suite
+from mcpbudget.config import StdioServer
 from mcpbudget.models import InspectionError
 
 
@@ -28,7 +30,7 @@ def source() -> dict[str, Any]:
 def test_plan_detaches_all_mutable_input_and_materialized_values() -> None:
     raw = source()
     cfg = suite.WorkloadSuiteConfig.model_validate(raw)
-    entry = {"exact_records": [{"id": "a", "metadata": {"tags": ["original"]}}]}
+    entry: dict[str, Any] = {"exact_records": [{"id": "a", "metadata": {"tags": ["original"]}}]}
     manifest = {"scenarios": {"selected": {"1": entry}}}
     plan = suite.build_workload_plan(cfg, manifest, "a" * 64)
     assert plan == suite.build_workload_plan(cfg, manifest, "a" * 64)
@@ -50,13 +52,13 @@ def test_plan_detaches_all_mutable_input_and_materialized_values() -> None:
     assert assertion.exact_records is not None
     assertion.exact_records[0]["metadata"]["tags"].append("materialized assert edited")
     args = plan.connection.thaw()
-    assert isinstance(args, suite.StdioServer)
+    assert isinstance(args, StdioServer)
     args.args.append("materialized connection edited")
 
     assert scenario.extract.path == ["rows"]
     assert row.materialize_calls() == ({"query": {"items": ["original"]}},)
     assert row.assertions.exact_records == [{"id": "a", "metadata": {"tags": ["original"]}}]
-    assert plan.connection.thaw() == suite.StdioServer(
+    assert plan.connection.thaw() == StdioServer(
         transport="stdio", command="unused", args=["original"]
     )
     assert plan.allowed_tools == ("fetch",)
@@ -83,7 +85,7 @@ def test_budget_counts_warmup_and_all_sizes(cap: int, rejected: bool) -> None:
 
 
 def test_execution_deadline_uses_monotonic_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(suite.anyio, "current_time", lambda: 5.0)
+    monkeypatch.setattr(anyio, "current_time", lambda: 5.0)
     suite._check_execution_deadline(5.1)
     with pytest.raises(InspectionError) as caught:
         suite._check_execution_deadline(5.0)
@@ -132,3 +134,25 @@ def test_manifest_page_assertion_is_a_real_evidence_contract() -> None:
     compiled = active.scenarios[0].size_plans[0].assertions
     assert compiled.expected_count == 0
     assert compiled.expected_page_counts == [0, 0]
+
+
+def test_maximum_workload_plan_counts_without_unrolling_repeats() -> None:
+    raw = source()
+    raw["workload"].update(repetitions=50, warmup_runs=10)
+    exemplar = {
+        **raw["scenarios"][0],
+        "size_arg": "limit",
+        "sizes": list(range(1, 21)),
+        "pages": [{"cursor": page} for page in range(50)],
+        "assert": {"count_equals_size": True},
+    }
+    raw["scenarios"] = [{**exemplar, "name": f"case-{index}"} for index in range(50)]
+    plan = suite.build_workload_plan(suite.WorkloadSuiteConfig.model_validate(raw), None, "a" * 64)
+    assert plan.pages == 50_000
+    assert plan.total_calls == 3_000_000
+    assert len(plan.scenarios) == 50
+    assert all(len(scenario.size_plans) == 20 for scenario in plan.scenarios)
+    assert [issue.code for issue in suite.blocking_plan_issues(plan, strict=True)] == [
+        "workload.large_call_count"
+    ]
+    assert not suite.blocking_plan_issues(plan, strict=False)

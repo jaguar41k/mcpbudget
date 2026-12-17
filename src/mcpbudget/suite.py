@@ -485,9 +485,8 @@ def suite_input_paths(config_path: Path, config: WorkloadSuiteConfig) -> list[Pa
 
 
 def _load_manifest(
-    config_path: Path, settings: WorkloadSettings
+    manifest_path: Path | None, settings: WorkloadSettings
 ) -> tuple[dict[str, Any] | None, str]:
-    manifest_path = resolve_manifest_path(config_path, settings)
     if manifest_path is None:
         fingerprint = settings.fixture_fingerprint or _sha256_canonical(
             {"fixture_id": settings.fixture_id, "inline": True}
@@ -933,7 +932,9 @@ def build_workload_plan(
     )
 
 
-def _read_suite_inputs(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str]:
+def _read_suite_inputs(
+    path: Path,
+) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str, tuple[Path, ...]]:
     try:
         config = WorkloadSuiteConfig.model_validate(read_toml_file(path))
     except InspectionError:
@@ -969,8 +970,9 @@ def _read_suite_inputs(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] 
             "config", "Expected valid UTF-8 TOML without duplicate keys."
         ) from None
 
-    manifest, fingerprint = _load_manifest(path, config.workload)
-    return config, manifest, fingerprint
+    paths = tuple(suite_input_paths(path, config))
+    manifest, fingerprint = _load_manifest(paths[1] if len(paths) > 1 else None, config.workload)
+    return config, manifest, fingerprint, paths
 
 
 def _compile_workload(
@@ -984,15 +986,15 @@ def _compile_workload(
 
 def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str]:
     """Compatibility loader for callers needing checked, editable input models."""
-    inputs = _read_suite_inputs(path)
-    require_valid_plan(_compile_workload(*inputs))
-    return inputs
+    config, manifest, fingerprint, _ = _read_suite_inputs(path)
+    require_valid_plan(_compile_workload(config, manifest, fingerprint))
+    return config, manifest, fingerprint
 
 
 def prepare_workload(path: Path) -> tuple[WorkloadExecutionPlan, tuple[Path, ...]]:
     """Read local inputs and compile once; return the input paths protected from writes."""
-    inputs = _read_suite_inputs(path)
-    return _compile_workload(*inputs), tuple(suite_input_paths(path, inputs[0]))
+    config, manifest, fingerprint, paths = _read_suite_inputs(path)
+    return _compile_workload(config, manifest, fingerprint), paths
 
 
 def _measure_call_result(
