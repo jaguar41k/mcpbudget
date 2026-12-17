@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from mcpbudget.inspection import canonical_json
 from mcpbudget.models import InspectionError
 from mcpbudget.suite import read_workload_baseline
 
@@ -51,6 +52,89 @@ _DUPLICATE = {
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise VerificationError(message)
+
+
+_POSITIVE_REVISIONS = {
+    "paginated": "0.7.0-upstream-paginated-100",
+    "pages": "0.7.0-upstream-per-page-peak",
+    "single": "experimental-0.7.0-per-page-1500",
+}
+_POSITIVE_REPEATS = 3
+_POSITIVE_WARMUPS = 1
+_PAGE_SIZE = 100
+_SINGLE_SIZE = 1500
+
+
+def _positive_plan(strategy: str) -> dict[str, tuple[str, int, list[dict[str, Any]]]]:
+    """The small fixed design in the matching workload-*.toml files."""
+    plan: dict[str, tuple[str, int, list[dict[str, Any]]]] = {}
+    for dataset, size in _DATASETS.items():
+        tool = f"regulations_list_{dataset}"
+        page_length = _SINGLE_SIZE if strategy == "single" else _PAGE_SIZE
+        calls: list[dict[str, Any]] = []
+        for offset in range(0, size, page_length):
+            page = offset // page_length + 1
+            args: dict[str, Any] = {"page": page, "per_page": page_length}
+            if dataset == "open_comments":
+                args["type"] = ["PRORULE", "RULE", "NOTICE"]
+            calls.append(args)
+            if strategy == "pages":
+                plan[f"{dataset}_p{page}"] = (tool, min(page_length, size - offset), [args])
+        if strategy != "pages":
+            plan[f"{dataset}_{strategy}"] = (tool, size, calls)
+    return plan
+
+
+def _verify_positive(strategy: str, report: dict[str, Any]) -> None:
+    _require(
+        report["benchmark_version"] == 2
+        and report["passed"] is True
+        and report["synthetic"] is True
+        and report["fixture_id"] == "federal-regulations-synthetic-v1"
+        and report["revision"] == _POSITIVE_REVISIONS[strategy],
+        f"{strategy}: expected the passing positive format 2 experiment.",
+    )
+    _require("timing" in report, f"{strategy}: positive timing evidence is missing.")
+    plan = _positive_plan(strategy)
+    scenarios = report["scenarios"]
+    _require(
+        [item["name"] for item in scenarios] == list(plan),
+        f"{strategy}: positive scenario inventory or order does not match the plan.",
+    )
+    for sc in scenarios:
+        name = sc["name"]
+        tool, size, calls = plan[name]
+        where = f"{strategy}/{name}@{size}"
+        _require(
+            sc["tool"] == tool and sc["sizes"] == [size] and len(sc["results"]) == 1,
+            f"{where}: expected one result for the planned tool and size.",
+        )
+        row = sc["results"][0]
+        _require(
+            row["size"] == size
+            and row["call_count"] == len(calls)
+            and row["canonical_arguments"]
+            == canonical_json(calls[0] if len(calls) == 1 else calls),
+            f"{where}: recorded call plan does not match the experiment.",
+        )
+        _require(
+            row["sample_count"] == len(row["trials"]) == _POSITIVE_REPEATS,
+            f"{where}: expected {_POSITIVE_REPEATS} measured trials.",
+        )
+        _require(
+            row["warmup_runs"] == _POSITIVE_WARMUPS,
+            f"{where}: expected {_POSITIVE_WARMUPS} warmup in the recorded plan.",
+        )
+        _require(
+            row["correct"] is True
+            and row["passed"] is True
+            and all(
+                trial["returned_record_count"] == trial["valid_record_count"] == size
+                and not trial["errors"]
+                for trial in row["trials"]
+            ),
+            f"{where}: each recorded trial must pass with the expected record count.",
+        )
 
 
 def verify_negative(
@@ -192,15 +276,21 @@ def summarize(out_dir: Path) -> None:
     per_page = _measurement(out_dir / "results-upstream-per-page.json")
     single = _measurement(out_dir / "results-experimental-large.json")
 
-    for report in (pag, per_page, single):
-        _require(
-            report["benchmark_version"] == 2 and report["passed"] is True,
-            "The positive controls must be passing format 2 measurements.",
-        )
+    for strategy, report in (("paginated", pag), ("pages", per_page), ("single", single)):
+        _verify_positive(strategy, report)
         _require(
             report["fixture_fingerprint"] == pag["fixture_fingerprint"],
             "Positive control fixture fingerprint changed.",
         )
+
+    neg_controls = {
+        label: verify_negative(
+            label,
+            _measurement(out_dir / f"{label}.json"),
+            pag if strategy == "paginated" else single,
+        )
+        for label, (strategy, _) in _CASES.items()
+    }
 
     datasets: list[tuple[str, str, str, str]] = [
         (
@@ -317,15 +407,6 @@ def summarize(out_dir: Path) -> None:
                 ),
             },
         }
-
-    neg_controls = {
-        label: verify_negative(
-            label,
-            _measurement(out_dir / f"{label}.json"),
-            pag if strategy == "paginated" else single,
-        )
-        for label, (strategy, _) in _CASES.items()
-    }
 
     summary = {
         "upstream_repo": "cyanheads/federal-regulations-mcp-server",
