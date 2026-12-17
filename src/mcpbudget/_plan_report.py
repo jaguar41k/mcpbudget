@@ -19,12 +19,14 @@ def _check_description(name: str, extract: ExtractConfig, spec: AssertionSpec) -
         "exact_records": spec.exact_records is not None,
         "cross_page_unique": spec.cross_page_unique,
         "expected_total_ids": spec.expected_total_ids is not None,
+        "expected_page_counts": spec.expected_page_counts is not None,
     }
     return {
         "name": name,
         "adapter": extract.adapter,
         "active": [check for check, enabled in active.items() if enabled],
         "expected_count": spec.expected_count,
+        "expected_page_counts": spec.expected_page_counts,
     }
 
 

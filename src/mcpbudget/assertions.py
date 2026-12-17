@@ -30,6 +30,7 @@ from typing import Annotated, Any, Literal, Self
 from mcp.types import CallToolResult
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .config import Count
 from .models import InspectionError
 
 Scalar = str | int | float | bool | None
@@ -53,6 +54,7 @@ def _non_empty_id(value: str) -> str:
 
 
 NonEmptyId = Annotated[str, AfterValidator(_non_empty_id)]
+PageCounts = Annotated[list[Count], Field(min_length=1, max_length=50)]
 
 
 def _validate_json_value(value: Any, *, max_depth: int = MAX_JSON_VALUE_DEPTH) -> None:
@@ -221,6 +223,7 @@ class AssertionSpec(_Strict):
 
     count_equals_size: bool = False
     expected_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
+    expected_page_counts: PageCounts | None = None
     id_field: str = Field(default="id", min_length=1)
     unique_ids: bool = True
     ordered: bool = True
@@ -247,6 +250,7 @@ class ManifestEntry(_Strict):
     """Strict schema for a single scenario-size entry inside fixture_manifest."""
 
     expected_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
+    expected_page_counts: PageCounts | None = None
     expected_ids: list[NonEmptyId] | None = None
     exact_records: list[dict[str, JsonValue]] | None = None
     expected_total_ids: list[NonEmptyId] | None = None
@@ -298,6 +302,11 @@ def compose_assertions(
         counts.add(spec.expected_count)
     if spec.count_equals_size and size is not None:
         counts.add(size)
+    if spec.expected_page_counts is not None:
+        split_total = sum(spec.expected_page_counts)
+        if split_total > 2**53 - 1:
+            conflict()
+        counts.add(split_total)
     if len(counts) > 1:
         conflict()
     count = next(iter(counts), None)
@@ -346,6 +355,11 @@ def validate_shared_projection(specs: list[AssertionSpec]) -> None:
     counts = {s.expected_count for s in specs if s.expected_count is not None}
     if len(counts) > 1:
         raise InspectionError("config", "Conflicting record counts for identical extractors.")
+    page_counts = {
+        tuple(s.expected_page_counts) for s in specs if s.expected_page_counts is not None
+    }
+    if len(page_counts) > 1:
+        raise InspectionError("config", "Conflicting page counts for identical extractors.")
     # Per-record predicates alone may all hold on an empty list.
     count = next(iter(counts), 0)
     if not count:
@@ -782,10 +796,15 @@ def evaluate_cross_page(
         spec = compose_assertions(spec, manifest_entry, None)
     expected_total = spec.expected_total_ids
 
-    if not spec.cross_page_unique and expected_total is None:
-        return []
-
     errors: list[str] = []
+    if spec.expected_page_counts is not None and (
+        [len(page) for page in page_records] != spec.expected_page_counts
+    ):
+        errors.append("page_counts")
+
+    if not spec.cross_page_unique and expected_total is None:
+        return errors
+
     all_ids: list[str] = []
     missing_id = False
     for page in page_records:

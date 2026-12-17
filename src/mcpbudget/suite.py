@@ -50,6 +50,7 @@ from ._io import atomic_write_bytes
 from .assertions import (
     AssertionSpec,
     ExtractConfig,
+    PageCounts,
     _validate_json_value,
     check_text_structured_json_equivalence,
     compose_assertions,
@@ -568,6 +569,54 @@ def _projection_key(extract: ExtractConfig) -> str:
     return canonical_json(options)
 
 
+def _assert_contract(spec: AssertionSpec) -> dict[str, Any]:
+    """Describe new opt-in predicates without changing historical contracts."""
+    options = spec.model_dump(exclude={"expected_page_counts"})
+    if spec.expected_page_counts is not None:
+        options["expected_page_counts"] = spec.expected_page_counts
+    return options
+
+
+def _compose_for_plan(
+    spec: AssertionSpec,
+    entry: dict[str, Any] | None,
+    scenario: str,
+    size: int,
+    name: str,
+) -> AssertionSpec:
+    try:
+        return compose_assertions(spec, entry, size)
+    except InspectionError as exc:
+        raise PlanRejected(
+            PlanIssue(
+                "assertions.invalid_contract",
+                "error",
+                exc.message,
+                "Check the inline assertions and resolved manifest constraints.",
+                scenario,
+                size,
+                name,
+            )
+        ) from None
+
+
+def _require_page_shape(
+    spec: AssertionSpec, call_count: int, scenario: str, size: int, name: str
+) -> None:
+    if spec.expected_page_counts is not None and len(spec.expected_page_counts) != call_count:
+        raise PlanRejected(
+            PlanIssue(
+                "assertions.page_count_length",
+                "error",
+                "expected_page_counts must contain one entry per planned call, in page order.",
+                "Set one count for every configured page or remove the per-page assertion.",
+                scenario,
+                size,
+                name,
+            )
+        )
+
+
 def _quality_issues(
     scenario: str, size: int, name: str, extract: ExtractConfig, spec: AssertionSpec
 ) -> list[PlanIssue]:
@@ -578,7 +627,7 @@ def _quality_issues(
                 "assertions.completeness_not_verified",
                 "warning",
                 "Per-record checks alone do not rule out an empty or incomplete result.",
-                "Set an expected count, count_equals_size, exact records or expected IDs.",
+                "Set an expected count, per-page counts, count_equals_size, exact records or IDs.",
                 scenario,
                 size,
                 name,
@@ -673,7 +722,7 @@ def build_workload_plan(
             secondary_assert_payload.append(
                 {
                     "name": check.name,
-                    "spec": check.assertions.model_dump(),
+                    "spec": _assert_contract(check.assertions),
                     "manifest": check_manifest_slice,
                 }
             )
@@ -683,8 +732,12 @@ def build_workload_plan(
                         name=check.name,
                         extraction=secondary_extraction,
                         assertion=_freeze(
-                            compose_assertions(
-                                check.assertions, check_manifest_slice[str(size)], size
+                            _compose_for_plan(
+                                check.assertions,
+                                check_manifest_slice[str(size)],
+                                scenario.name,
+                                size,
+                                check.name,
                             )
                         ),
                     )
@@ -693,7 +746,7 @@ def build_workload_plan(
         if not scenario.checks and not scenario.require_text_structured_equivalence:
             extract_fp = _sha256_canonical(_extract_contract(scenario.extract))
             assert_fp = _sha256_canonical(
-                {"spec": scenario.assertions.model_dump(), "manifest": manifest_slice}
+                {"spec": _assert_contract(scenario.assertions), "manifest": manifest_slice}
             )
         else:
             extract_fp = _sha256_canonical(
@@ -704,7 +757,7 @@ def build_workload_plan(
             )
             assert_fp = _sha256_canonical(
                 {
-                    "spec": scenario.assertions.model_dump(),
+                    "spec": _assert_contract(scenario.assertions),
                     "manifest": manifest_slice,
                     "checks": secondary_assert_payload,
                     "require_text_structured_equivalence": (
@@ -734,26 +787,17 @@ def build_workload_plan(
                 if not scenario.allow_duplicate_calls:
                     raise PlanRejected(issue)
                 issues.append(issue)
-            try:
-                primary = compose_assertions(scenario.assertions, manifest_slice[str(size)], size)
-            except InspectionError as exc:
-                raise PlanRejected(
-                    PlanIssue(
-                        "assertions.invalid_contract",
-                        "error",
-                        exc.message,
-                        "Check the inline assertions and resolved manifest constraints.",
-                        scenario.name,
-                        size,
-                        "primary",
-                    )
-                ) from None
+            primary = _compose_for_plan(
+                scenario.assertions, manifest_slice[str(size)], scenario.name, size, "primary"
+            )
+            _require_page_shape(primary, len(calls), scenario.name, size, "primary")
             issues.extend(
                 _quality_issues(scenario.name, size, "primary", scenario.extract, primary)
             )
             projections = {_projection_key(scenario.extract): [primary]}
             for secondary in per_size_secondary[size]:
                 extract, spec = secondary.extract, secondary.assertions
+                _require_page_shape(spec, len(calls), scenario.name, size, secondary.name)
                 issues.extend(_quality_issues(scenario.name, size, secondary.name, extract, spec))
                 projections.setdefault(_projection_key(extract), []).append(spec)
             for specs in projections.values():
@@ -1059,6 +1103,10 @@ class _Trial(_Strict):
     returned_record_count: Count
     valid_record_count: Count
     secondary_counts: dict[Label, Count]
+    page_record_counts: PageCounts | None = Field(default=None, exclude_if=lambda v: v is None)
+    secondary_page_record_counts: dict[Label, PageCounts] | None = Field(
+        default=None, min_length=1, max_length=10, exclude_if=lambda v: v is None
+    )
     errors: list[Identifier]
     content_group: int = Field(ge=0, lt=50)
 
@@ -1078,6 +1126,13 @@ class _Trial(_Strict):
             not self.errors and self.valid_record_count != self.returned_record_count
         ):
             raise ValueError("Impossible trial counts")
+        if self.page_record_counts is not None and (
+            sum(self.page_record_counts) != self.returned_record_count
+        ):
+            raise ValueError("Page record counts must sum to the trial record count")
+        for name, counts in (self.secondary_page_record_counts or {}).items():
+            if sum(counts) != self.secondary_counts.get(name):
+                raise ValueError("Secondary page record counts must sum to the check total")
         if len(set(self.errors)) != len(self.errors):
             raise ValueError("Duplicate trial errors")
         return self
@@ -1306,6 +1361,17 @@ async def _run_connected_suite(
                         secondary_counts={
                             name: len(rows) for name, rows in sec_all_records.items()
                         },
+                        page_record_counts=(
+                            [len(page) for page in page_records]
+                            if primary.expected_page_counts is not None
+                            else None
+                        ),
+                        secondary_page_record_counts={
+                            name: [len(page) for page in sec_page_records[name]]
+                            for name, _, spec in secondary
+                            if spec.expected_page_counts is not None
+                        }
+                        or None,
                         errors=merged_errors,
                         content_group=groups.setdefault(digest, len(groups)),
                     )
@@ -1571,6 +1637,11 @@ class _SizeResult(_Strict):
         if not 0 < self.argument_tokens <= len(self.canonical_arguments.encode("utf-8")):
             raise ValueError("Impossible argument token count")
         for trial in self.trials:
+            page_counts = list((trial.secondary_page_record_counts or {}).values())
+            if trial.page_record_counts is not None:
+                page_counts.append(trial.page_record_counts)
+            if any(len(counts) != self.call_count for counts in page_counts):
+                raise ValueError("Page record evidence must match the row call count")
             if (
                 not 2 * self.call_count
                 <= trial.response_bytes
@@ -1770,29 +1841,54 @@ def write_workload_baseline(
     )
 
 
-def _verify_trial_evidence(trial: _Trial, scenario: PlannedScenario, size: PlannedSize) -> None:
+def _trial_projections(
+    scenario: PlannedScenario, size: PlannedSize
+) -> tuple[tuple[str | None, str, str, AssertionSpec], ...]:
+    configured = [
+        (None, scenario.extract, size.assertions),
+        *((check.name, check.extract, check.assertions) for check in size.secondary_checks),
+    ]
+    return tuple(
+        (name, extract.adapter, _projection_key(extract), spec)
+        for name, extract, spec in configured
+    )
+
+
+def _verify_trial_evidence(
+    trial: _Trial,
+    scenario: PlannedScenario,
+    size: PlannedSize,
+    projections: tuple[tuple[str | None, str, str, AssertionSpec], ...] | None = None,
+) -> None:
     """Check observable implications without replaying predicates on absent records."""
+    if projections is None:
+        projections = _trial_projections(scenario, size)
     if set(trial.secondary_counts) != {check.name for check in size.secondary_checks}:
         raise InspectionError("baseline", "Missing or extra secondary checks.")
-    observations = [
-        ("", scenario.extract, size.assertions, trial.returned_record_count),
-        *(
-            (
-                f"check:{check.name}:",
-                check.extract,
-                check.assertions,
-                trial.secondary_counts[check.name],
-            )
-            for check in size.secondary_checks
-        ),
-    ]
-    observed: dict[str, int] = {}
-    for prefix, extract, spec, count in observations:
-        if observed.setdefault(_projection_key(extract), count) != count:
+    observed_counts: dict[str, int] = {}
+    observed_pages: dict[str, list[int]] = {}
+    for name, _, projection, spec in projections:
+        prefix = "" if name is None else f"check:{name}:"
+        count = trial.returned_record_count if name is None else trial.secondary_counts[name]
+        if observed_counts.setdefault(projection, count) != count:
             raise InspectionError("baseline", "Identical extractors returned inconsistent counts.")
         mismatch = spec.expected_count is not None and count != spec.expected_count
         if mismatch != (prefix + "count" in trial.errors):
             raise InspectionError("baseline", "Trial contradicts required record count.")
+        pages = (
+            trial.page_record_counts
+            if name is None
+            else (trial.secondary_page_record_counts or {}).get(name)
+        )
+        expected_pages = spec.expected_page_counts
+        if (expected_pages is None) != (pages is None):
+            raise InspectionError(
+                "baseline", "Missing or unexpected per-page record evidence. Regenerate results."
+            )
+        if pages is not None and observed_pages.setdefault(projection, pages) != pages:
+            raise InspectionError("baseline", "Identical extractors returned inconsistent pages.")
+        if (expected_pages != pages) != (prefix + "page_counts" in trial.errors):
+            raise InspectionError("baseline", "Trial contradicts required page counts.")
         if trial.errors:
             continue
         if (
@@ -1807,7 +1903,7 @@ def _verify_trial_evidence(trial: _Trial, scenario: PlannedScenario, size: Plann
     # Successful extraction/equality is checked for each live call, before aggregation.
     # An offline v2 trial persists totals, not the original bodies or per-call sizes.
     # Enforce observable lower bounds without treating one-byte JSON numbers as missing.
-    adapters = {extract.adapter for _, extract, _, _ in observations}
+    adapters = {adapter for _, adapter, _, _ in projections}
     require_array = "structured_json" in adapters
     require_structured = scenario.require_text_structured_equivalence or require_array
     require_text = scenario.require_text_structured_equivalence or "text_json" in adapters
@@ -1899,8 +1995,6 @@ def ensure_artifact_matches_plan(
                 "configured sizes. Regenerate measurements.",
             )
         for art_row, plan_sz in zip(art_sc.results, plan_sc.size_plans, strict=True):
-            for trial in art_row.trials:
-                _verify_trial_evidence(trial, plan_sc, plan_sz)
             if art_row.size != plan_sz.size:
                 raise InspectionError(
                     "incompatible",
@@ -1919,6 +2013,9 @@ def ensure_artifact_matches_plan(
                     f"Workload {label} scenario '{plan_sc.name}' size {plan_sz.size} call "
                     "arguments differ from current configuration. Regenerate measurements.",
                 )
+            projections = _trial_projections(plan_sc, plan_sz)
+            for trial in art_row.trials:
+                _verify_trial_evidence(trial, plan_sc, plan_sz, projections)
 
 
 def ensure_workloads_compatible(baseline: WorkloadBaseline, current: WorkloadBaseline) -> None:

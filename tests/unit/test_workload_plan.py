@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from mcpbudget import suite
+from mcpbudget import assertions, suite
 from mcpbudget.models import InspectionError
 
 
@@ -88,3 +88,47 @@ def test_execution_deadline_uses_monotonic_boundary(monkeypatch: pytest.MonkeyPa
     with pytest.raises(InspectionError) as caught:
         suite._check_execution_deadline(5.0)
     assert caught.value.code == "duration_budget"
+
+
+def test_page_partition_not_just_total() -> None:
+    records = [{"id": str(index)} for index in range(4)]
+    guarded = assertions.AssertionSpec(expected_count=4, expected_page_counts=[2, 2])
+    dynamic = assertions.AssertionSpec(expected_count=4)
+    assert assertions.evaluate_assertions(records, guarded).correct
+    assert assertions.evaluate_cross_page([records[:2], records[2:]], guarded) == []
+    assert assertions.evaluate_cross_page([records, []], guarded) == ["page_counts"]
+    assert assertions.evaluate_cross_page([records, []], dynamic) == []
+
+
+@pytest.mark.parametrize(
+    ("spec", "issue"),
+    [
+        ({"expected_count": 1, "expected_page_counts": [1, 1]}, "assertions.invalid_contract"),
+        ({"expected_page_counts": [1]}, "assertions.page_count_length"),
+    ],
+)
+def test_page_plan_conflicts(spec: dict[str, Any], issue: str) -> None:
+    raw = source()
+    raw["scenarios"][0]["pages"] = [{"page": 1}, {"page": 2}]
+    raw["scenarios"][0]["assert"] = spec
+    with pytest.raises(suite.PlanRejected) as caught:
+        suite.build_workload_plan(suite.WorkloadSuiteConfig.model_validate(raw), None, "a" * 64)
+    assert caught.value.issue.code == issue
+
+
+def test_manifest_page_assertion_is_a_real_evidence_contract() -> None:
+    cfg = suite.WorkloadSuiteConfig.model_validate(
+        {
+            **source(),
+            "scenarios": [{**source()["scenarios"][0], "pages": [{"page": 1}, {"page": 2}]}],
+        }
+    )
+    split = {"scenarios": {"selected": {"1": {"expected_page_counts": [0, 0]}}}}
+    loose = {"scenarios": {"selected": {"1": {"expected_count": 0}}}}
+    active = suite.build_workload_plan(cfg, split, "a" * 64)
+    old = suite.build_workload_plan(cfg, loose, "a" * 64)
+    assert active.scenarios[0].assert_fingerprint != old.scenarios[0].assert_fingerprint
+    assert not active.issues
+    compiled = active.scenarios[0].size_plans[0].assertions
+    assert compiled.expected_count == 0
+    assert compiled.expected_page_counts == [0, 0]
