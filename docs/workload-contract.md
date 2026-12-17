@@ -13,6 +13,10 @@ semantics, absent evidence, incompatibility or execution failure.
 * run loads TOML and manifest, checks paths and compiles the plan before
   discovery. It measures each planned call after warmups. Its verdict covers
   correctness and absolute caps only. Growth requires a reference.
+  Warmups enforce timeouts, complete successful tool responses and response
+  size limits. Extraction may raise a format error, but warmups do not
+  produce assertion, channel parity, or budget evidence. Those verdicts use
+  measured repetitions only.
 * Live check validates the baseline before execution. Fresh reports pass
   through the same schema and plan gate as loaded reports before output.
 * Offline check validates both files against the plan. It never calls tools
@@ -20,7 +24,9 @@ semantics, absent evidence, incompatibility or execution failure.
   anew from counts, ignoring old policy outcomes. JSON and CSV exports are
   measurements. The comparison and exit code carry the check decision.
 * diff checks file structure and pair compatibility without a TOML. It has
-  no policy verdict. Discovery and the separate demo benchmark cannot
+  no policy verdict: exit 0 does not imply budgets passed. It can describe
+  pairs of compatible historical artifacts; differing extraction fingerprints
+  still prohibit comparison. Discovery and the separate demo benchmark cannot
   supply workload evidence.
 
 ## Identity and trust

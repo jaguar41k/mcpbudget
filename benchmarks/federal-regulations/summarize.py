@@ -7,10 +7,146 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from mcpbudget.models import InspectionError
+from mcpbudget.suite import read_workload_baseline
+
+
+class VerificationError(ValueError):
+    """The saved measurements do not support the stated benchmark conclusion."""
+
+
+_CASES = {
+    "neg-upstream-missing": ("paginated", False),
+    "neg-upstream-duplicate": ("paginated", True),
+    "neg-experimental-missing": ("single", False),
+    "neg-experimental-duplicate": ("single", True),
+}
+_DATASETS = {"public_inspection": 131, "open_comments": 1051}
+_IDENTITY = (
+    "benchmark_version",
+    "mcpbudget_version",
+    "server_id",
+    "revision",
+    "synthetic",
+    "fixture_id",
+    "fixture_fingerprint",
+    "transport",
+    "tokenizer",
+    "encoding",
+    "measurement",
+    "serialization",
+)
+_SCENARIO_IDENTITY = ("tool", "sizes", "extract_fingerprint", "assert_fingerprint")
+_ROW_IDENTITY = ("size", "call_count", "canonical_arguments")
+_MISSING = {"count", "ids_or_order", "exact_records", "cross_page_completeness"}
+_DUPLICATE = {
+    "duplicates",
+    "ids_or_order",
+    "exact_records",
+    "cross_page_duplicates",
+    "cross_page_completeness",
+}
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise VerificationError(message)
+
+
+def verify_negative(
+    label: str, report: dict[str, Any], reference: dict[str, Any]
+) -> dict[str, Any]:
+    """Accept only the documented result of the selected deterministic fault."""
+    _require(label in _CASES, "Unknown negative control.")
+    strategy, duplicate = _CASES[label]
+    _require(
+        report.get("benchmark_version") == 2 and report.get("passed") is False,
+        f"{label}: expected a failed format 2 workload.",
+    )
+    _require(
+        reference.get("passed") is True
+        and all(
+            key in report and key in reference and report[key] == reference[key]
+            for key in _IDENTITY
+        ),
+        f"{label}: reference and negative workload identities differ.",
+    )
+    expected_names = {f"{dataset}_{strategy}" for dataset in _DATASETS}
+    sources = {}
+    for value in (reference, report):
+        cases = {scenario["name"]: scenario for scenario in value["scenarios"]}
+        _require(
+            cases.keys() == expected_names and len(value["scenarios"]) == len(expected_names),
+            f"{label}: unexpected, duplicate, or missing scenario.",
+        )
+        sources["positive" if value is reference else "negative"] = cases
+    observed = {}
+    for dataset, size in _DATASETS.items():
+        name = f"{dataset}_{strategy}"
+        original, candidate = [sources[key][name] for key in ("positive", "negative")]
+        context = f"{label}/{name}@{size}"
+        _require(
+            original["tool"] == f"regulations_list_{dataset}"
+            and original["sizes"] == [size]
+            and all(original[key] == candidate[key] for key in _SCENARIO_IDENTITY),
+            f"{context}: different scenario contract.",
+        )
+        _require(
+            len(original["results"]) == len(candidate["results"]) == 1,
+            f"{context}: expected exactly one result row.",
+        )
+        baseline, row = original["results"][0], candidate["results"][0]
+        _require(
+            baseline["size"] == size
+            and baseline["correct"] is True
+            and baseline["returned_record_count"] == baseline["valid_record_count"] == size
+            and all(row[key] == baseline[key] for key in _ROW_IDENTITY),
+            f"{context}: size, call shape or positive measurement does not match.",
+        )
+        duplicate_visible = duplicate and dataset == "public_inspection"
+        expected_errors = _DUPLICATE if duplicate_visible else _MISSING
+        expected_count = size if duplicate_visible else size - 1
+        # The duplicate is injected at zero-based index 100. Open-comments
+        # deduplicates before returning, so only the first 100 match in order.
+        expected_valid = 100 if duplicate and dataset == "open_comments" else size - 1
+        _require(
+            row["passed"] is False
+            and row["correct"] is False
+            and row["budget_passed"] is True
+            and row["failure_reasons"] == ["correctness"]
+            and row["budget_violations"] == [],
+            f"{context}: expected correctness-only failure, not another reason.",
+        )
+        _require(
+            len(row["errors"]) == len(expected_errors)
+            and set(row["errors"]) == expected_errors
+            and row["returned_record_count"] == expected_count
+            and row["valid_record_count"] == expected_valid
+            and row["sample_count"] == 1
+            and row["warmup_runs"] == 0,
+            f"{context}: unexpected error codes, record counts or trial coverage.",
+        )
+        observed[name] = {
+            key: row[key]
+            for key in (
+                "correct",
+                "returned_record_count",
+                "valid_record_count",
+                "failure_reasons",
+                "errors",
+            )
+        }
+    return {"passed": False, "scenarios": observed}
+
+
+def _measurement(path: Path) -> dict[str, Any]:
+    return read_workload_baseline(path).to_payload()
+
 
 def _load(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert isinstance(data, dict)
+    if not isinstance(data, dict):
+        raise VerificationError("Expected a JSON object in an inspection report.")
     return data
 
 
@@ -29,7 +165,7 @@ def _peak_from_pages(per_page: dict[str, Any], prefix: str) -> dict[str, Any]:
         for sc in per_page["scenarios"]
         if sc["name"].startswith(prefix)
     ]
-    assert rows, f"No per-page scenarios matching {prefix}"
+    _require(bool(rows), f"No per-page scenarios matching {prefix}.")
     return {
         "page_count": len(rows),
         "sum_response_tokens": sum(r["response_tokens_median"] for _, r, _ in rows),
@@ -49,19 +185,22 @@ def _pct(delta: float, base: float) -> float:
     return round((delta / base) * 100.0, 2) if base else 0.0
 
 
-def main() -> None:
-    out_dir = Path(sys.argv[1]).resolve()
+def summarize(out_dir: Path) -> None:
     insp_up = _load(out_dir / "inspect-upstream.json")
     insp_exp = _load(out_dir / "inspect-experimental.json")
-    pag = _load(out_dir / "results-upstream-paginated.json")
-    per_page = _load(out_dir / "results-upstream-per-page.json")
-    single = _load(out_dir / "results-experimental-large.json")
+    pag = _measurement(out_dir / "results-upstream-paginated.json")
+    per_page = _measurement(out_dir / "results-upstream-per-page.json")
+    single = _measurement(out_dir / "results-experimental-large.json")
 
-    assert pag["benchmark_version"] == 2 and pag["passed"] is True
-    assert per_page["benchmark_version"] == 2 and per_page["passed"] is True
-    assert single["benchmark_version"] == 2 and single["passed"] is True
-    assert pag["fixture_fingerprint"] == single["fixture_fingerprint"]
-    assert pag["fixture_fingerprint"] == per_page["fixture_fingerprint"]
+    for report in (pag, per_page, single):
+        _require(
+            report["benchmark_version"] == 2 and report["passed"] is True,
+            "The positive controls must be passing format 2 measurements.",
+        )
+        _require(
+            report["fixture_fingerprint"] == pag["fixture_fingerprint"],
+            "Positive control fixture fingerprint changed.",
+        )
 
     datasets: list[tuple[str, str, str, str]] = [
         (
@@ -85,10 +224,21 @@ def main() -> None:
         peaks = _peak_from_pages(per_page, page_prefix)
 
         # Verify per-page sums match the multi-page paginated total exactly.
-        assert peaks["sum_response_tokens"] == p_row["response_tokens_median"], (key, peaks, p_row)
-        assert peaks["sum_response_bytes"] == p_row["response_bytes"], (key, peaks, p_row)
-        assert peaks["sum_text_tokens"] == p_row["text_tokens"], (key, peaks, p_row)
-        assert peaks["sum_structured_tokens"] == p_row["structured_tokens"], (key, peaks, p_row)
+        for measured, expected in (
+            ("sum_response_tokens", "response_tokens_median"),
+            ("sum_response_bytes", "response_bytes"),
+            ("sum_text_tokens", "text_tokens"),
+            ("sum_structured_tokens", "structured_tokens"),
+            ("sum_structured_bytes", "structured_bytes"),
+        ):
+            _require(
+                peaks[measured] == p_row[expected], f"{key}: per-page sum differs for {expected}."
+            )
+        _require(
+            p_row["size"] == s_row["size"] == _DATASETS[key]
+            and p_row["call_count"] == peaks["page_count"],
+            f"{key}: positive control sizes or pagination do not match.",
+        )
 
         comparisons[key] = {
             "records": p_row["size"],
@@ -168,28 +318,14 @@ def main() -> None:
             },
         }
 
-    neg_controls: dict[str, Any] = {}
-    for label in (
-        "neg-upstream-missing",
-        "neg-upstream-duplicate",
-        "neg-experimental-missing",
-        "neg-experimental-duplicate",
-    ):
-        neg = _load(out_dir / f"{label}.json")
-        assert neg["passed"] is False, f"Negative control {label} unexpectedly passed!"
-        neg_controls[label] = {
-            "passed": neg["passed"],
-            "scenarios": {
-                sc["name"]: {
-                    "correct": sc["results"][0]["correct"],
-                    "returned_record_count": sc["results"][0]["returned_record_count"],
-                    "valid_record_count": sc["results"][0]["valid_record_count"],
-                    "failure_reasons": sc["results"][0]["failure_reasons"],
-                    "errors": sc["results"][0]["errors"],
-                }
-                for sc in neg["scenarios"]
-            },
-        }
+    neg_controls = {
+        label: verify_negative(
+            label,
+            _measurement(out_dir / f"{label}.json"),
+            pag if strategy == "paginated" else single,
+        )
+        for label, (strategy, _) in _CASES.items()
+    }
 
     summary = {
         "upstream_repo": "cyanheads/federal-regulations-mcp-server",
@@ -219,6 +355,26 @@ def main() -> None:
     out_path = out_dir / "summary.json"
     out_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2, sort_keys=True))
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        print("Usage: summarize.py RESULTS_DIRECTORY", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        summarize(Path(sys.argv[1]).resolve())
+    except VerificationError as exc:
+        print(f"Benchmark verification failed: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    except InspectionError as exc:
+        print(
+            f"Benchmark verification failed: invalid workload evidence [{exc.code}].",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from None
+    except (OSError, ValueError, KeyError, TypeError, IndexError, ZeroDivisionError):
+        print("Benchmark verification failed: missing or malformed input data.", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

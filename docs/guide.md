@@ -292,8 +292,9 @@ an empty list. Require a count or expected IDs to enforce completeness.
   tree extraction contract has a new fingerprint because old evidence could
   silently reflect overwritten data. Regenerate **both** artifacts and invalidate
   cached runs for workloads with `flatten_children` in primary or secondary
-  checks. Historical reports are still readable with `workload diff` and have
-  no policy verdict. Valid non-tree fingerprints remain unchanged. V1 and
+  checks. `workload diff` describes compatible historical pairs only; differing
+  extraction fingerprints still prevent comparison. Exit 0 on descriptive
+  diff is not a budget PASS. Valid non-tree fingerprints remain unchanged. V1 and
   unknown workload versions still fail closed.
 * **Artifact integrity & trust boundary:** `read_workload_baseline` enforces 1:1 size-to-result invariants, unique scenario names, strict numeric ranges, finite nonnegative timing statistics, and consistent pass/correctness/error flags (malformed artifacts return exit `2` with structured JSON error). Structural validation does not cryptographically authenticate externally supplied artifacts.
 * **Configured arguments in workload JSON:** Workload JSON artifacts store configured `canonical_arguments` for contract verification even though raw responses are omitted; use synthetic, non-sensitive arguments only.

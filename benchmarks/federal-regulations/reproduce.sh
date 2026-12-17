@@ -7,8 +7,17 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SOURCE_DIR="$ROOT_DIR/benchmarks/federal-regulations"
-OUT_DIR="${1:-$SOURCE_DIR/results}"
-mkdir -p "$OUT_DIR"
+if [ "$#" -gt 1 ]; then
+  echo "Usage: $0 [new output directory]" >&2
+  exit 2
+fi
+if [ "$#" -eq 1 ]; then
+  mkdir "$1" # Existing output is not overwritten, including historical results.
+  OUT_DIR="$(cd "$1" && pwd)"
+else
+  OUT_DIR="$(mktemp -d "$SOURCE_DIR/run-v2.XXXXXXXX")"
+fi
+echo "New measurements in $OUT_DIR"
 cd "$ROOT_DIR"
 
 FIXTURE_VOL="mcpbudget-fedreg-fixtures-$$-$(date +%s)"
@@ -33,7 +42,8 @@ text = Path(src).read_text(encoding="utf-8")
 text = text.replace("src=mcpbudget-fedreg-fixtures,", f"src={vol},")
 if fault != "none":
     marker = '  "mcpbudget-fedreg-'
-    assert marker in text, f"Image line not found in {src}"
+    if text.count(marker) != 1:
+        raise SystemExit("Expected exactly one synthetic replay image line.")
     text = text.replace(marker, f'  "-e", "REPLAY_FAULT={fault}",\n{marker}', 1)
     # Single repetition suffices to verify deterministic correctness failure on fault injection.
     text = text.replace("repetitions = 3", "repetitions = 1")
@@ -44,8 +54,8 @@ PY
 }
 
 echo "1/7 Generating deterministic synthetic Federal Register API fixtures and manifest..."
-uv run --locked python "$SOURCE_DIR/generate_fixtures.py"
-cp "$SOURCE_DIR/manifest.json" "$TMP_CFG_DIR/manifest.json"
+cp "$SOURCE_DIR/generate_fixtures.py" "$TMP_CFG_DIR/generate_fixtures.py"
+uv run --locked python "$TMP_CFG_DIR/generate_fixtures.py"
 
 echo "2/7 Building hardened non-root Docker images (--ignore-scripts)..."
 docker build -f "$SOURCE_DIR/Dockerfile.upstream" \
@@ -56,7 +66,7 @@ docker build -f "$SOURCE_DIR/Dockerfile.experimental" \
 echo "3/7 Populating unique ephemeral read-only fixture Docker volume ($FIXTURE_VOL)..."
 docker volume create "$FIXTURE_VOL" >/dev/null
 docker run --rm --network=none \
-  -v "$SOURCE_DIR/.fixtures:/src:ro" \
+  -v "$TMP_CFG_DIR/.fixtures:/src:ro" \
   -v "$FIXTURE_VOL:/dst" \
   node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 \
   sh -c 'cp -R /src/. /dst/ && chmod -R a+rX /dst'

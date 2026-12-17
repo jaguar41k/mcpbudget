@@ -57,7 +57,7 @@ Both strategies run against the **identical frozen synthetic fixture** (`fixture
 ## Key engineering observations
 
 1. **Minimal total-token difference (-0.53%), massive peak-response jump (10.45×):** Raising `per_page` from `100` to `1,500` eliminates repeated Markdown/JSON envelopes (`-1,680` tokens on `open_comments`), cuts MCP tool calls from `11` to `1`, and avoids `10` redundant full-window API fetches—but spikes single-call payload size to `1.10 MB` (`314,713` full `CallToolResult` tokens; `149,247` Markdown `text` tokens; `164,382` `structuredContent` tokens).
-2. **Dual-channel amplification:** Because both tools return a full Markdown table in `content[0].text` **and** the complete JSON list in `structuredContent`, the full serialized `CallToolResult` is `1.95×–2.11×` larger than either channel alone. Actual tokens sent to a model depend on what the specific MCP client/SDK forwards (see Task 3 in `examples/client_aware_demo/`).
+2. **Dual-channel amplification:** Because both tools return a full Markdown table in `content[0].text` **and** the complete JSON list in `structuredContent`, the full serialized `CallToolResult` is `1.91×–2.11×` the size of one channel by estimated tokens (e.g. `314,713 / 164,382 ≈ 1.91` for the experimental open-comments result vs. its structured channel). Actual tokens sent to a model depend on what the specific MCP client/SDK forwards (see Task 3 in `examples/client_aware_demo/`).
 3. **Multi-turn amplification vs. single-turn peak:** In sequential agent loops where each page requires a new model request, `11` paginated calls cause earlier pages to be re-transmitted across later turns, whereas `1` single call avoids multi-turn re-transmission at the cost of a `10.45×` higher single-response peak.
 
 ## Verified negative controls
@@ -69,9 +69,17 @@ Both strategies run against the **identical frozen synthetic fixture** (`fixture
   * On `public_inspection`, both strategies emit the duplicate ID and fail with `["duplicates", "ids_or_order", "exact_records", "cross_page_duplicates", "cross_page_completeness"]`.
   * On `open_comments`, upstream `listOpenComments` deduplicates raw API rows by `documentNumber` in a `Map`, reducing the returned count to `1,050/1,051`, which MCPBudget still catches as `["count", "ids_or_order", "exact_records", "cross_page_completeness"]`.
 
+The summary verifies the exact error set (not just one matching reason),
+record counts, scenario/size, pagination and contract identity against the
+matching positive artifact. Missing, extra or unrelated errors fail
+verification, including under `python -O`.
+
 ## Reproducibility
 
-Requires Python 3.11+, `uv`, and a running Docker daemon:
+Requires Python 3.11+, `uv`, and a running Docker daemon. Put the intended
+Python environment on `PATH` for CLI servers. By default the runner writes a
+fresh `run-v2.*` directory and does not change the historical data. If you pass
+an output path, it must be a new directory:
 
 ```sh
 ./benchmarks/federal-regulations/reproduce.sh

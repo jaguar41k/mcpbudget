@@ -79,7 +79,10 @@ Because upstream populates both `content[0].text` and `structuredContent: { cont
 
 ## Reproduce from scratch
 
-Requires Python 3.11+, `uv`, and a running Docker daemon:
+Requires Python 3.11+, `uv`, and a running Docker daemon. Put the Python
+environment intended for subprocesses on `PATH`. The current runner creates
+separate v2 outputs; the historic v1 results below the same repository are
+not acceptance evidence for these checks:
 
 ```sh
 ./benchmarks/filesystem/reproduce.sh
