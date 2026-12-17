@@ -2,12 +2,19 @@
 
 Updated 2026-12-17.
 
-## Reliability Phase 1 (ready for independent review)
+## Reliability Phase 2 (ready for independent review)
+
+* Separate local branch `fix/reliability-phase-2` starts at independently reviewed `25e69b5de675229df54ad0ff52a9046055805b90`; tested implementation SHA `2531afd99e138acc905dd3a308e634b2b6209d9e`.
+* CLI JSON usage, self-contained sdist tests, SHA/tag-bound release verification and cause-aware historical benchmark checks are complete. No new runtime dependencies, Phase 1 baseline/fingerprints unchanged.
+* 326 tests passed on macOS/Python 3.11–3.14 and Linux arm64/Python 3.12. All 326 also passed from an unpacked sdist. Both installed artifacts passed live/offline CLI and negative controls. See [the Phase 2 report](PHASE-2-REPORT.md).
+* Windows, hosted CI and remote release protections were not tested. No push, tags, publication, release, or release workflow execution.
+
+## Reliability Phase 1 (independently verified with non-blocking findings)
 
 * **Active local review branch:** `fix/reliability-phase-1` from audited `6537b72cb5203eb65c9e5e16829c78dcc72d72cb`; implementation and tests at `586c3cdeede9dc598f712ea934817ebb1faf75ef`. Original branches and remotes were not changed.
 * Fixed scalar channel validation, workload argument preflight, non-overwriting tree projection, and a live CI workload comparison against its own reviewed reference. Local negative controls returned 0/1/1/2 as designed.
 * Full suite: 266 passing on each of macOS Python 3.11–3.14. Lock, Ruff, Mypy, staged secret scan, wheel/sdist builds, and clean installed CLI smoke tests passed. See [the Phase 1 report](PHASE-1-REPORT.md).
-* **Still outstanding for release:** independent review, hosted CI on Linux and Windows, and regeneration of both format 2 artifacts for any workload that flattens trees. Nothing was pushed, merged, tagged, or published.
+* **Phase 1 release considerations:** hosted CI and regeneration of both format 2 artifacts for any workload that flattens trees. Nothing was pushed, merged, tagged, or published.
 
 ## Previous stable release and experiment
 
