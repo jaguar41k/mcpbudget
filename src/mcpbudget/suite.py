@@ -548,7 +548,9 @@ def _resolve_manifest_entry(
 
 def _extract_contract(extract: ExtractConfig) -> dict[str, Any]:
     """Describe the effective extractor; do not reuse pre-fix tree evidence."""
-    options = extract.model_dump(exclude={"tree_metadata_fields"})
+    options = extract.model_dump(exclude={"tree_metadata_fields", "line_whitespace"})
+    if extract.line_whitespace != "strip":
+        options["line_whitespace"] = extract.line_whitespace
     if extract.flatten_children is not None:
         options["tree_metadata_policy"] = "no-overwrite-v1"
         options["tree_metadata_fields"] = extract.metadata_names().model_dump()
@@ -571,7 +573,9 @@ def _projection_key(extract: ExtractConfig) -> str:
 
 def _assert_contract(spec: AssertionSpec) -> dict[str, Any]:
     """Describe new opt-in predicates without changing historical contracts."""
-    options = spec.model_dump(exclude={"expected_page_counts"})
+    options = spec.model_dump(exclude={"expected_page_counts", "exact_records_mode"})
+    if spec.exact_records_mode != "listed_fields":
+        options["exact_records_mode"] = spec.exact_records_mode
     if spec.expected_page_counts is not None:
         options["expected_page_counts"] = spec.expected_page_counts
     return options
@@ -645,6 +649,56 @@ def _quality_issues(
                 name,
             )
         )
+    if extract.adapter == "text_lines" and "line_whitespace" not in extract.model_fields_set:
+        issues.append(
+            PlanIssue(
+                "extract.implicit_whitespace_normalization",
+                "warning",
+                "The default text_lines adapter trims leading and trailing whitespace.",
+                "Set line_whitespace to 'strip' explicitly, or choose 'preserve'.",
+                scenario,
+                size,
+                name,
+            )
+        )
+    if extract.adapter != "text_lines" and (
+        {"line_whitespace", "ignore_blank"} & extract.model_fields_set
+    ):
+        issues.append(
+            PlanIssue(
+                "extract.line_options_inactive",
+                "warning",
+                "Line whitespace or blank-line options do not affect a JSON adapter.",
+                "Remove the inapplicable line-only settings.",
+                scenario,
+                size,
+                name,
+            )
+        )
+    if extract.flatten_children is None and extract.name_field != "name":
+        issues.append(
+            PlanIssue(
+                "extract.name_field_inactive",
+                "warning",
+                "name_field has no effect unless the adapter flattens a tree.",
+                "Remove name_field or configure flatten_children.",
+                scenario,
+                size,
+                name,
+            )
+        )
+    if spec.exact_records_mode == "full" and spec.exact_records is None:
+        issues.append(
+            PlanIssue(
+                "assertions.exact_records_mode_inactive",
+                "warning",
+                "Full-field matching is configured, but no exact_records are selected.",
+                "Supply inline or manifest exact_records, or remove exact_records_mode.",
+                scenario,
+                size,
+                name,
+            )
+        )
     return issues
 
 
@@ -710,6 +764,7 @@ def build_workload_plan(
             size: [] for size in scenario.sizes
         }
         extraction = _freeze(scenario.extract)
+        original_checks = {check.name: check.extract for check in scenario.checks}
         for check in scenario.checks:
             secondary_extraction = _freeze(check.extract)
             check_manifest_slice = {
@@ -796,7 +851,7 @@ def build_workload_plan(
             )
             projections = {_projection_key(scenario.extract): [primary]}
             for secondary in per_size_secondary[size]:
-                extract, spec = secondary.extract, secondary.assertions
+                extract, spec = original_checks[secondary.name], secondary.assertions
                 _require_page_shape(spec, len(calls), scenario.name, size, secondary.name)
                 issues.extend(_quality_issues(scenario.name, size, secondary.name, extract, spec))
                 projections.setdefault(_projection_key(extract), []).append(spec)
@@ -1231,6 +1286,7 @@ async def _run_connected_suite(
     for sc_plan in plan.scenarios:
         effective_budget = plan.default_budget.merged_with(sc_plan.budgets)
         extraction = sc_plan.extract
+        extraction_key = _projection_key(extraction)
         size_rows: list[dict[str, Any]] = []
         timing_sizes: dict[str, Any] = {}
         previous_tokens: int | None = None
@@ -1240,7 +1296,9 @@ async def _run_connected_suite(
             calls = sz_plan.materialize_calls()
             primary = sz_plan.assertions
             secondary = tuple(
-                (check.name, check.extract, check.assertions) for check in sz_plan.secondary_checks
+                (check.name, _projection_key(adapter), adapter, check.assertions)
+                for check in sz_plan.secondary_checks
+                for adapter in (check.extract,)
             )
 
             # Unmeasured warmup runs still enforce timeout and response byte bounds.
@@ -1275,12 +1333,12 @@ async def _run_connected_suite(
                 combined_extract_errors: list[str] = []
                 channel_errors: list[str] = []
                 sec_page_records: dict[str, list[list[dict[str, Any]]]] = {
-                    name: [] for name, _, _ in secondary
+                    name: [] for name, _, _, _ in secondary
                 }
                 sec_all_records: dict[str, list[dict[str, Any]]] = {
-                    name: [] for name, _, _ in secondary
+                    name: [] for name, _, _, _ in secondary
                 }
-                sec_extract_errors: dict[str, list[str]] = {name: [] for name, _, _ in secondary}
+                sec_extract_errors: dict[str, list[str]] = {name: [] for name, _, _, _ in secondary}
 
                 for call_args in calls:
                     _check_execution_deadline(deadline)
@@ -1298,8 +1356,11 @@ async def _run_connected_suite(
                     )
                     if sc_plan.require_text_structured_equivalence:
                         channel_errors.extend(check_text_structured_json_equivalence(call_result))
-                    for name, adapter, _ in secondary:
-                        chk_recs, chk_errs = extract_records(call_result, adapter)
+                    projected = {extraction_key: (records, extract_errors)}
+                    for name, adapter_key, adapter, _ in secondary:
+                        if adapter_key not in projected:
+                            projected[adapter_key] = extract_records(call_result, adapter)
+                        chk_recs, chk_errs = projected[adapter_key]
                         sec_page_records[name].append(chk_recs)
                         sec_all_records[name].extend(chk_recs)
                         sec_extract_errors[name].extend(chk_errs)
@@ -1328,7 +1389,7 @@ async def _run_connected_suite(
                     primary,
                 )
                 secondary_errors: list[str] = []
-                for name, _, spec in secondary:
+                for name, _, _, spec in secondary:
                     chk_outcome = evaluate_assertions(
                         sec_all_records[name],
                         spec,
@@ -1368,7 +1429,7 @@ async def _run_connected_suite(
                         ),
                         secondary_page_record_counts={
                             name: [len(page) for page in sec_page_records[name]]
-                            for name, _, spec in secondary
+                            for name, _, _, spec in secondary
                             if spec.expected_page_counts is not None
                         }
                         or None,

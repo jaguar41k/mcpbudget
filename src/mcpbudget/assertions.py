@@ -188,6 +188,7 @@ class ExtractConfig(_Strict):
     ignore_blank: bool = True
     stop_at_blank: bool = False
     trailing_size: bool = False
+    line_whitespace: Literal["strip", "preserve"] = "strip"
 
     @model_validator(mode="after")
     def validate_adapter_options(self) -> Self:
@@ -200,7 +201,13 @@ class ExtractConfig(_Strict):
             if self.path or self.flatten_children is not None:
                 raise ValueError("path and flatten_children apply only to JSON adapters")
         else:
-            if self.prefix_tags or self.ignore_prefixes or self.stop_at_blank or self.trailing_size:
+            if (
+                self.prefix_tags
+                or self.ignore_prefixes
+                or self.stop_at_blank
+                or self.trailing_size
+                or self.line_whitespace != "strip"
+            ):
                 raise ValueError("Line-parsing options apply only to text_lines adapter")
         if self.flatten_children is None:
             if self.tree_metadata_fields is not None:
@@ -231,6 +238,7 @@ class AssertionSpec(_Strict):
     expected_ids: list[NonEmptyId] | None = None
     expected_values: dict[str, JsonValue] | None = None
     exact_records: list[dict[str, JsonValue]] | None = None
+    exact_records_mode: Literal["listed_fields", "full"] = "listed_fields"
     manifest_key: str | None = Field(default=None, min_length=1)
     cross_page_unique: bool = False
     expected_total_ids: list[NonEmptyId] | None = None
@@ -330,6 +338,12 @@ def compose_assertions(
 
     known: list[str] = []
     for index, record in enumerate(records or []):
+        if spec.exact_records_mode == "full":
+            required = set(spec.required_fields) | common.keys()
+            if unique or expected is not None:
+                required.add(spec.id_field)
+            if required - record.keys():
+                conflict()
         if any(not _values_equal(record[k], common[k]) for k in record.keys() & common.keys()):
             conflict()
         if any(key in record and record[key] is None for key in spec.required_fields):
@@ -381,10 +395,18 @@ def validate_shared_projection(specs: list[AssertionSpec]) -> None:
                 conflict()
 
     ordered_rows: dict[int, dict[str, Any]] = {}
+    ordered_full: dict[int, set[str]] = {}
+    full_required = required | constants.keys()
     for spec in specs:
         if spec.ordered:
             for index, row in enumerate(spec.exact_records or []):
                 merge_fields(ordered_rows.setdefault(index, {}), row)
+                if spec.exact_records_mode == "full":
+                    keys = set(row)
+                    if ordered_full.setdefault(index, keys) != keys or full_required - keys:
+                        conflict()
+    if any(ordered_rows[index].keys() - keys for index, keys in ordered_full.items()):
+        conflict()
 
     # ID requirements constrain the same column only. An unordered list
     # supplies a multiset, never positional information.
@@ -422,15 +444,26 @@ def validate_shared_projection(specs: list[AssertionSpec]) -> None:
             None,
         )
         keyed: dict[str, dict[str, Any]] = {}
+        keyed_full: dict[str, set[str]] = {}
         for spec in group:
             if not spec.ordered and spec.exact_records is not None:
                 for key, row in _index_unordered_exact_records(spec.exact_records, field).items():
                     merge_fields(keyed.setdefault(key, {}), row)
+                    if spec.exact_records_mode == "full":
+                        keys = set(row)
+                        if keyed_full.setdefault(key, keys) != keys or full_required - keys:
+                            conflict()
         if keyed:
             for index, row in ordered_rows.items():
                 row_id = sequence[index] if sequence else _extract_id(row, field)
                 if row_id is not None:
                     merge_fields(keyed.setdefault(row_id, {}), row)
+                    if index in ordered_full and (
+                        keyed_full.setdefault(row_id, ordered_full[index]) != ordered_full[index]
+                    ):
+                        conflict()
+            if any(keyed[key].keys() - keys for key, keys in keyed_full.items()):
+                conflict()
             compose_assertions(
                 common.model_copy(update={"exact_records": list(keyed.values()), "ordered": False}),
                 None,
@@ -553,10 +586,13 @@ def extract_records(
         return _extract_json_records(parsed, config, missing_error="extract:missing_path")
 
     # adapter == "text_lines"
+    def normalize(value: str) -> str:
+        return value if config.line_whitespace == "preserve" else value.strip()
+
     records: list[dict[str, Any]] = []
     errors: list[str] = []
     for raw_line in combined.splitlines():
-        line = raw_line.strip()
+        line = normalize(raw_line)
         if not line:
             if config.stop_at_blank and records:
                 break
@@ -570,7 +606,7 @@ def extract_records(
             for prefix, tag in config.prefix_tags.items():
                 if line.startswith(prefix):
                     matched_tag = tag
-                    remainder = line[len(prefix) :].strip()
+                    remainder = normalize(line[len(prefix) :])
                     break
             if matched_tag is None:
                 errors.append("extract:unmatched_line")
@@ -579,7 +615,7 @@ def extract_records(
             if config.trailing_size:
                 match = _TRAILING_SIZE_RE.search(remainder)
                 if match is not None and match.start() > 0:
-                    record["name"] = remainder[: match.start()].strip()
+                    record["name"] = normalize(remainder[: match.start()])
                     record["size_text"] = match.group(1).strip()
                 elif matched_tag == "directory":
                     record["name"] = remainder
@@ -626,6 +662,12 @@ def _record_matches_expected(actual: dict[str, Any], expected: dict[str, Any]) -
     )
 
 
+def _matches_exact_record(actual: dict[str, Any], expected: dict[str, Any], *, full: bool) -> bool:
+    return (not full or actual.keys() == expected.keys()) and _record_matches_expected(
+        actual, expected
+    )
+
+
 def _count_valid_records(
     records: list[dict[str, Any]],
     *,
@@ -637,6 +679,7 @@ def _count_valid_records(
     expected_values: dict[str, Any] | None,
     exact_records: list[dict[str, Any]] | None,
     exact_by_id: dict[str, dict[str, Any]] | None,
+    full_record_match: bool,
 ) -> int:
     expected_id_set = set(expected_ids) if expected_ids is not None else None
     require_id = unique_ids or expected_ids is not None or exact_by_id is not None
@@ -660,10 +703,14 @@ def _count_valid_records(
             if rec_id is None:
                 continue
             expected_row = exact_by_id.get(rec_id)
-            if expected_row is None or not _record_matches_expected(row, expected_row):
+            if expected_row is None or not _matches_exact_record(
+                row, expected_row, full=full_record_match
+            ):
                 continue
         elif ordered and exact_records is not None:
-            if idx >= len(exact_records) or not _record_matches_expected(row, exact_records[idx]):
+            if idx >= len(exact_records) or not _matches_exact_record(
+                row, exact_records[idx], full=full_record_match
+            ):
                 continue
         if rec_id is not None:
             seen.add(rec_id)
@@ -724,10 +771,11 @@ def evaluate_assertions(
         errors.append("expected_values")
 
     exact_by_id: dict[str, dict[str, Any]] | None = None
+    full_record_match = spec.exact_records_mode == "full"
     if exact_records is not None:
         if spec.ordered:
             if len(records) != len(exact_records) or any(
-                not _record_matches_expected(actual, expected)
+                not _matches_exact_record(actual, expected, full=full_record_match)
                 for actual, expected in zip(records, exact_records, strict=True)
             ):
                 errors.append("exact_records")
@@ -754,7 +802,9 @@ def evaluate_assertions(
                 or len(actual_by_id) != len(exact_by_id)
                 or any(
                     rec_id not in actual_by_id
-                    or not _record_matches_expected(actual_by_id[rec_id], expected)
+                    or not _matches_exact_record(
+                        actual_by_id[rec_id], expected, full=full_record_match
+                    )
                     for rec_id, expected in exact_by_id.items()
                 )
             ):
@@ -775,6 +825,7 @@ def evaluate_assertions(
             expected_values=spec.expected_values,
             exact_records=exact_records,
             exact_by_id=exact_by_id,
+            full_record_match=full_record_match,
         )
     )
     return AssertionOutcome(

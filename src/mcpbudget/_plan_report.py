@@ -27,6 +27,9 @@ def _check_description(name: str, extract: ExtractConfig, spec: AssertionSpec) -
         "active": [check for check, enabled in active.items() if enabled],
         "expected_count": spec.expected_count,
         "expected_page_counts": spec.expected_page_counts,
+        "line_whitespace": extract.line_whitespace if extract.adapter == "text_lines" else None,
+        "trailing_size_active": bool(extract.prefix_tags) and extract.trailing_size,
+        "exact_records_mode": spec.exact_records_mode,
     }
 
 
