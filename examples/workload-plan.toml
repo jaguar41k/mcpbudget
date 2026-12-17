@@ -1,0 +1,32 @@
+# Synthetic local Quick Start: the only initial warning is lack of a completeness assertion.
+# Run from the repository root. See docs/workload-planning.md.
+version = 1
+server_id = "local-plan-demo"
+synthetic = true
+
+[server]
+transport = "stdio"
+command = "python"
+args = ["examples/workload_gate_server.py"]
+
+[workload]
+fixture_id = "synthetic-plan-demo-v1"
+allowed_tools = ["list_items"]
+repetitions = 2
+warmup_runs = 1
+max_total_calls = 6
+max_total_duration_seconds = 30
+
+[[scenarios]]
+name = "list"
+tool = "list_items"
+sizes = [2, 4]
+size_arg = "limit"
+
+[scenarios.extract]
+adapter = "structured_json"
+path = ["items"]
+
+[scenarios.assert]
+required_fields = ["id", "value"]
+# Uncomment: count_equals_size = true

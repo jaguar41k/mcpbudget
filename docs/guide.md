@@ -122,9 +122,10 @@ not flags. `--help` and `--version` remain human-readable.
 | `mcpbudget diff` | Offline | `BASELINE CURRENT`, `--json` |
 | `mcpbudget check` | Live discovery or offline (`--current`) | `-c PATH`, `--baseline PATH`, `--current PATH`, `--json` |
 | `mcpbudget benchmark` | Bundled local synthetic server | `-c PATH`, `--allow-calls` (required), `--revision baseline\|inflated\|missing`, `--csv PATH`, `--json` |
-| `mcpbudget workload run` | Configured MCP server | `-c PATH`, `--allow-calls` (required), `-o PATH`, `--csv PATH`, `--omit-timing`, `--json` |
+| `mcpbudget workload plan` | Local config and manifests only; no MCP server | `-c PATH`, `--strict`, `--json`, `--show-arguments` (JSON only) |
+| `mcpbudget workload run` | Configured MCP server | `-c PATH`, `--allow-calls` (required), `-o PATH`, `--csv PATH`, `--omit-timing`, `--strict`, `--json` |
 | `mcpbudget workload diff` | Offline | `BASELINE CURRENT`, `--json` |
-| `mcpbudget workload check` | Live (`--allow-calls`) or offline (`--current`) | `-c PATH`, `--baseline PATH`, `--current PATH`, `--allow-calls`, `-o PATH`, `--csv PATH`, `--omit-timing`, `--json` |
+| `mcpbudget workload check` | Live (`--allow-calls`) or offline (`--current`) | `-c PATH`, `--baseline PATH`, `--current PATH`, `--allow-calls`, `-o PATH`, `--csv PATH`, `--omit-timing`, `--strict`, `--json` |
 
 ## 4. TOML configuration
 
@@ -161,7 +162,10 @@ allow_removals = false        # bool or explicit tool name list
 tool_tokens = 75
 ```
 
-### Generalized workload configuration (`workload run`, `workload check`)
+### Generalized workload configuration (`workload plan`, `workload run`, `workload check`)
+
+Start with the [offline workload plan Quick Start](workload-planning.md) for strict validation,
+total limits, per-page counts, and explicit extraction/matching modes.
 
 ```toml
 version = 1

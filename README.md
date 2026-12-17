@@ -91,7 +91,7 @@ mcpbudget snapshot -c mcpbudget.toml -o baseline.json
 mcpbudget check -c mcpbudget.toml --baseline baseline.json --json
 ```
 
-To test parameterized response scaling with declarative correctness assertions against your own server, use `mcpbudget workload run|diff|check` (see the [User Guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md#4-toml-configuration) and [Workload Format 2 Contract](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-contract.md)).
+To review an existing workload before any connection, start with [`mcpbudget workload plan`](docs/workload-planning.md). To test parameterized response scaling with declarative correctness assertions against your own server, use `mcpbudget workload run|diff|check` (see the [User Guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/guide.md#4-toml-configuration) and [Workload Format 2 Contract](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-contract.md)).
 
 ## Why correctness-aware testing matters
 

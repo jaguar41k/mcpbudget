@@ -96,3 +96,21 @@ pre-change tree measurements under `workload check`, including trees in
 secondary checks, without migrating their missing evidence or changing
 unrelated format 2 fingerprints. Regenerate both sides from the actual
 fixture. `workload diff` remains descriptive and gives no PASS verdict.
+
+### Optional page evidence and semantic modes
+
+An opt-in `expected_page_counts` assertion adds `page_record_counts` to each
+measured trial using it. Participating secondary checks add named vectors in
+`secondary_page_record_counts`. Vectors must have one count per planned call
+in its canonical order, and must sum to the corresponding existing trial
+record total. The offline contract compares the stored vector with the
+configured one and checks consistency with the reported errors. No counts
+are inferred from a missing vector or from trial totals. The fields are
+omitted when unused. Older format 2 evidence remains readable on historical
+contracts; an older strict reader predating this opt-in extension may reject
+the new optional fields.
+
+Opt-in semantic changes (page assertions, preserved text whitespace, full
+record-field matching) affect their assertion or extraction fingerprints.
+Historical defaults serialize as before. Operational call/duration limits
+are not evidence identity; a cancelled workload produces no full artifact.

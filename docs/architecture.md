@@ -35,3 +35,16 @@ Implemented across [assertions.py](../src/mcpbudget/assertions.py), [suite.py](.
    * Distinguishes metric stability (`size_stable_across_trials`) from in-memory SHA-256 canonical response-content stability (`content_stable_across_trials`), evaluates `max_tokens_per_useful_result` on exact unrounded `Fraction` ratios, and centralizes atomic writes and input/manifest path-collision guards in `_io.py`.
    * Separates `startup_ms`, `discovery_ms`, per-call `round_trip_ms`, and local `tokenization_ms` (which includes serialization, extraction, and assertion evaluation) using `time.perf_counter_ns()`.
 5. **First real-world validation (`benchmarks/filesystem/`):** Validated end-to-end against pinned upstream `@modelcontextprotocol/server-filesystem` (`2026.8.31`, `2.4.3`, `2.4.3 --read-only`) and a clearly labeled local experimental variant inside hardened `--network=none`, `--read-only`, non-root Docker containers.
+
+## M4 • Strict workload planning
+
+The CLI reads configuration and its local manifest, compiles one immutable
+execution plan, and passes that same plan to live execution and contract
+validation. Offline checking compares saved artifacts to the same compiler;
+preview reports the result without loading tokenizer vocabularies or opening
+transports. Source dictionaries, lists, and Pydantic inputs are detached from
+the plan. Canonical strings and frozen tuples describe call pages once per
+size; the runtime materializes fresh models locally and repeats pages with a
+loop rather than storing millions of calls. Equivalent extraction projections
+share parsed records per response; they retain independent assertions.
+[Usage and operational limits](workload-planning.md).

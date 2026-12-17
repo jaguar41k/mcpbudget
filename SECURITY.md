@@ -4,6 +4,7 @@ MCPBudget separates **discovery-only** commands from **explicitly opted-in tool 
 
 * `inspect`, `snapshot`, `diff`, and `check` send discovery and session traffic only (or read local snapshot files offline). They never invoke a discovered MCP tool.
 * `benchmark` invokes tools only when `--allow-calls` is explicitly passed, only against the bundled local `mcpbudget._search_server` fixture (`synthetic-search-v1`), and only for `search`.
+* `workload plan` never starts or contacts a server. It validates local configuration and manifests only; arguments are hidden unless explicitly requested with `--show-arguments --json`.
 * `workload run` and live `workload check` invoke tools only when `--allow-calls` is explicitly passed, only against the explicitly configured server, and only for tools listed in `workload.allowed_tools` after verifying catalog presence. `workload diff` and `workload check --current` are strictly offline and never launch a server.
 
 Discovery over stdio still executes the specified program, and Streamable HTTP still contacts the specified endpoint. An allowlist does **not** substitute for OS- or container-level isolation. MCPBudget does **not** safely execute arbitrary untrusted MCP servers without external isolation.
