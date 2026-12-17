@@ -1,9 +1,18 @@
 # MCPBudget project status
 
-Updated 2026-12-15.
+Updated 2026-12-17.
+
+## Reliability Phase 1 (ready for independent review)
+
+* **Active local review branch:** `fix/reliability-phase-1` from audited `6537b72cb5203eb65c9e5e16829c78dcc72d72cb`; implementation and tests at `586c3cdeede9dc598f712ea934817ebb1faf75ef`. Original branches and remotes were not changed.
+* Fixed scalar channel validation, workload argument preflight, non-overwriting tree projection, and a live CI workload comparison against its own reviewed reference. Local negative controls returned 0/1/1/2 as designed.
+* Full suite: 266 passing on each of macOS Python 3.11–3.14. Lock, Ruff, Mypy, staged secret scan, wheel/sdist builds, and clean installed CLI smoke tests passed. See [the Phase 1 report](PHASE-1-REPORT.md).
+* **Still outstanding for release:** independent review, hosted CI on Linux and Windows, and regeneration of both format 2 artifacts for any workload that flattens trees. Nothing was pushed, merged, tagged, or published.
+
+## Previous stable release and experiment
 
 * **Published stable release (`main` = `07c8ae7862e983fce5b6c180e08667b0462592d1`, tag `v0.1.1`):** Publicly live on GitHub (`https://github.com/jaguar41k/mcpbudget/releases/tag/v0.1.1`) and PyPI (`https://pypi.org/project/mcpbudget-cli/0.1.1/`). `mcpbudget-cli==0.1.0` has been yanked on PyPI; public notice updated at [Issue #1](https://github.com/jaguar41k/mcpbudget/issues/1).
-* **Active local experimental branch (`exp/post-release-validation`, unpushed, untagged, unmerged):** Post-release product validation based directly on stable `v0.1.1` `main` (`07c8ae7`). Core `src/mcpbudget/` and workload format 2 semantics are **100% unmodified** (`git diff main -- src/` is empty). The existing unaudited Advisor branch remains unmerged.
+* **Previous local experimental branch (`exp/post-release-validation`, unpushed, untagged, unmerged):** Post-release product validation based directly on stable `v0.1.1` `main` (`07c8ae7`). Core `src/mcpbudget/` and workload format 2 semantics are **100% unmodified** (`git diff main -- src/` is empty). The existing unaudited Advisor branch remains unmerged.
 
 ## Post-release validation work on `exp/post-release-validation`
 
