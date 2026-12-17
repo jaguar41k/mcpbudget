@@ -39,6 +39,7 @@ server.run(transport="stdio")
 def cli(cwd: Path, *args: str | Path) -> tuple[int, dict[str, Any]]:
     result = subprocess.run(
         [CLI, *args, "--json"],
+        env={**os.environ, "PATH": os.pathsep.join((str(CLI.parent), os.environ.get("PATH", "")))},
         capture_output=True,
         encoding="utf-8",
         cwd=cwd,

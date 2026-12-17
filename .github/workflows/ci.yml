@@ -60,6 +60,9 @@ jobs:
         run: uv run --locked python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"
       - run: uv run --locked pytest -q
       - run: uv build --no-sources
+      - name: Run shipped tests outside the checkout
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: uv run --locked python scripts/check_sdist.py dist/*.tar.gz
       - name: Smoke-test wheel and sdist installation in clean environments
         shell: bash
         run: |

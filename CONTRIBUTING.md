@@ -18,7 +18,14 @@ uv run --locked mcpbudget inspect -c examples/demo.toml --json
 uv run --locked mcpbudget check -c examples/demo.toml --baseline examples/baseline.json --json
 uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision baseline --json
 uv build --no-sources
+uv run --locked python scripts/check_sdist.py dist/*.tar.gz
 ```
+
+The source distribution includes the test suite, test fixtures and the local
+example modules it imports. The wheel contains only the installed MCPBudget
+package. The sdist check extracts a fresh tree, removes inherited Python
+import paths and uses a separate environment. Use a single newly built
+archive, not a directory with old distributions.
 
 If [Gitleaks](https://github.com/gitleaks/gitleaks) is installed locally, scan staged changes before committing:
 
