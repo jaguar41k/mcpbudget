@@ -2,6 +2,13 @@
 
 Updated 2026-12-17.
 
+## Reliability Phase 2.1 (ready for independent re-acceptance)
+
+* Separate local worktree/branch `fix/reliability-phase-2-corrective` from Phase 2 HEAD `0c57682834da5e6b1ced53b933e568cc8e9761d7`; tested implementation SHA `54477481aec213ac3bd18ee6bfdf02e442520a01`.
+* Corrected JSON-only missing subcommands and prevalidated all Federal Regulations positive plans and both inspection catalogs. Negative benchmark reasons, historical summary bytes, Phase 1 baseline/fingerprints, packaging and release binding are unchanged.
+* 377 tests passed on macOS ARM64/Python 3.11–3.14, Linux ARM64/Python 3.12, and from clean unpacked sdist. The wheel and sdist separately passed 21 installed JSON/text CLI contract cases and the live/offline 0/1/1/2 gate. See the [corrective report](PHASE-2-CORRECTIVE-REPORT.md).
+* Independent Phase 2 input files were unavailable; the three failure scenarios were reconstructed and replayed on the exact Phase 2 HEAD. Independent re-acceptance remains pending; no Phase 3, remote push, merge, tag, or release.
+
 ## Reliability Phase 2 (ready for independent review)
 
 * Separate local branch `fix/reliability-phase-2` starts at independently reviewed `25e69b5de675229df54ad0ff52a9046055805b90`; tested implementation SHA `2531afd99e138acc905dd3a308e634b2b6209d9e`.
