@@ -9,20 +9,27 @@ on:
         required: true
         type: string
 
+      expected_checksums_sha:
+        description: "SHA-256 of sorted SHA256SUMS from the reviewed build"
+        required: true
+        type: string
+
 permissions: {}
 
 jobs:
   verify:
     name: Verify the selected tag and test exact distributions
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
+      EXPECTED_CHECKSUMS_SHA: ${{ inputs.expected_checksums_sha }}
       EXPECTED_VERSION: ${{ inputs.expected_version }}
     outputs:
       source_ref: ${{ steps.verified.outputs.source_ref }}
       source_sha: ${{ steps.verified.outputs.source_sha }}
+      receipt_sha: ${{ steps.verified.outputs.receipt_sha }}
       manifest_sha: ${{ steps.verified.outputs.manifest_sha }}
       checksums_sha: ${{ steps.verified.outputs.checksums_sha }}
     steps:
@@ -68,11 +75,14 @@ jobs:
           set -euo pipefail
           proof="$RUNNER_TEMP/release-proof"
           python -m scripts.release_gate verify --dist "$RUNNER_TEMP/release-dist" --proof "$proof"
+          receipt_sha=$(sha256sum "$proof/tested.json" | cut -d ' ' -f1)
           manifest_sha=$(sha256sum "$proof/release-manifest.json" | cut -d ' ' -f1)
           checksums_sha=$(sha256sum "$proof/SHA256SUMS" | cut -d ' ' -f1)
+          test "$checksums_sha" = "$EXPECTED_CHECKSUMS_SHA"
           {
             echo "source_ref=$GITHUB_REF"
             echo "source_sha=$GITHUB_SHA"
+            echo "receipt_sha=$receipt_sha"
             echo "manifest_sha=$manifest_sha"
             echo "checksums_sha=$checksums_sha"
           } >> "$GITHUB_OUTPUT"
@@ -121,13 +131,15 @@ jobs:
         env:
           CHECKED_REF: ${{ needs.verify.outputs.source_ref }}
           CHECKED_SHA: ${{ needs.verify.outputs.source_sha }}
+          CHECKED_RECEIPT_SHA: ${{ needs.verify.outputs.receipt_sha }}
           CHECKED_MANIFEST_SHA: ${{ needs.verify.outputs.manifest_sha }}
           CHECKED_CHECKSUMS_SHA: ${{ needs.verify.outputs.checksums_sha }}
         run: |
           set -euo pipefail
           test "$CHECKED_REF" = "$GITHUB_REF"
           test "$CHECKED_SHA" = "$GITHUB_SHA"
-          printf '%s  %s\n' "$CHECKED_MANIFEST_SHA" proof/release-manifest.json \
+          printf '%s  %s\n' "$CHECKED_RECEIPT_SHA" proof/tested.json \
+            "$CHECKED_MANIFEST_SHA" proof/release-manifest.json \
             "$CHECKED_CHECKSUMS_SHA" proof/SHA256SUMS | sha256sum --strict -c -
           test "$(find dist -mindepth 1 -maxdepth 1 | wc -l)" -eq 2
           test "$(find dist -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 2

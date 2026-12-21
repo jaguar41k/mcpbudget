@@ -1,29 +1,30 @@
 # MCPBudget User Guide & Reference
 
-Complete documentation for installing, configuring, running, and troubleshooting MCPBudget `0.1.1`.
-
-Read the [mandatory workload migration and CI controls](workload-migration.md) before upgrading.
+This guide covers MCPBudget 0.2.0. Review [migration from 0.1.1](workload-migration.md)
+before reusing measurements.
 
 ## 1. Installation
 
 Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); installing it provides the **`mcpbudget`** CLI command and **`mcpbudget`** Python import namespace.
 
 ```sh
-pip install "mcpbudget-cli>=0.1.1"
+python -m pip install mcpbudget-cli==0.2.0
 mcpbudget --version
 ```
 
-Or try it without installing into a local environment using [uv](https://docs.astral.sh/uv/):
+The demo catalog baseline (171 estimated tokens) uses MCP SDK 2.3.0 from uv.lock.
+A different SDK may change the catalog. Reproduce the baseline with the locked dependencies.
+
+For an isolated invocation with uv, run
 
 ```sh
-uvx --from mcpbudget-cli==0.1.1 mcpbudget --version
+uvx --from mcpbudget-cli==0.2.0 mcpbudget --version
 ```
 
 For reproducible lockfile installs from source (including the bundled `examples/` and `benchmarks/filesystem/` harness):
 
 ```sh
-git clone https://github.com/jaguar41k/mcpbudget.git
-cd mcpbudget
+# From the reviewed 0.2.0 source directory
 uv sync --locked
 uv run --locked mcpbudget --version
 ```

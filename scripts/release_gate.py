@@ -1,10 +1,14 @@
 """Bind mandatory release checks and distributions to one verified Git revision."""
 
 import argparse
+import base64
+import csv
 import hashlib
+import io
 import json
 import os
 import re
+import stat
 import subprocess
 import tarfile
 import tomllib
@@ -15,6 +19,8 @@ from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
+
+from scripts.check_sdist import source_root, test_environment, unique_path
 
 PACKAGE = "mcpbudget-cli"
 STEM = "mcpbudget_cli"
@@ -28,8 +34,12 @@ CHECKS = (
     ("ruff", ("uv", "run", "--locked", "ruff", "check", ".")),
     ("format", ("uv", "run", "--locked", "ruff", "format", "--check", ".")),
     ("mypy", ("uv", "run", "--locked", "mypy")),
+    (
+        "mypy-fixtures",
+        ("uv", "run", "--locked", "mypy", "benchmarks/filesystem/generate_fixtures.py"),
+    ),
     ("mypy-scripts", ("uv", "run", "--locked", "mypy", "-p", "scripts")),
-    ("pytest", ("uv", "run", "--locked", "pytest", "-q")),
+    ("pytest", ("uv", "run", "--locked", "pytest", "-q", "--require-semantic")),
 )
 
 
@@ -75,7 +85,7 @@ def verify_source(root: Path, binding: Binding) -> None:
 
 
 def _execute(command: list[str], cwd: Path) -> int:
-    return subprocess.run(command, cwd=cwd, check=False).returncode
+    return subprocess.run(command, cwd=cwd, check=False, env=test_environment()).returncode
 
 
 def _receipt(binding: Binding) -> dict[str, Any]:
@@ -103,14 +113,14 @@ def test_source(
         json.dump(_receipt(binding), file, sort_keys=True)
 
 
-def _require_receipt(binding: Binding, proof: Path) -> None:
-    try:
-        # Canonical serialization also distinguishes the integers from bools and floats.
-        observed = json.dumps(json.loads((proof / "tested.json").read_bytes()), sort_keys=True)
-    except (OSError, ValueError):
-        raise GateError("Missing or unreadable test receipt for this release.") from None
-    if observed != json.dumps(_receipt(binding), sort_keys=True):
-        raise GateError("The test receipt does not prove all required checks for this SHA and run.")
+def _require_receipt(binding: Binding, proof: Path) -> str:
+    # Only the deterministic bytes emitted by test_source are admissible.
+    # This rejects duplicate JSON keys, type substitutions and trailing data.
+    path = proof / "tested.json"
+    expected = json.dumps(_receipt(binding), sort_keys=True).encode()
+    if path.is_symlink() or not path.is_file() or path.read_bytes() != expected:
+        raise GateError("Invalid or missing test receipt for this SHA and run.")
+    return hashlib.sha256(expected).hexdigest()
 
 
 def package_paths(dist: Path, version: str) -> tuple[Path, Path]:
@@ -125,30 +135,99 @@ def package_paths(dist: Path, version: str) -> tuple[Path, Path]:
     return wheel, sdist
 
 
-def _wheel_metadata(path: Path, version: str) -> bytes:
+def _record(files: dict[str, bytes], name: str) -> None:
+    expected = {name: ["", ""]}
+    for path, data in files.items():
+        if path != name:
+            digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+            expected[path] = ["sha256=" + digest.decode(), str(len(data))]
+    for row in csv.reader(io.StringIO(files[name].decode()), strict=True):
+        if len(row) != 3 or expected.pop(row[0], None) != row[1:]:
+            raise GateError("Invalid wheel RECORD row.")
+    if expected:
+        raise GateError("Incomplete wheel RECORD.")
+
+
+def _wheel_metadata(path: Path, version: str, sources: dict[str, bytes]) -> bytes:
+    info = f"{STEM}-{version}.dist-info/"
+    payload = {name[4:]: data for name, data in sources.items() if name.startswith("src/")}
+    payload[info + "licenses/LICENSE"] = sources["LICENSE"]
+    payload[info + "entry_points.txt"] = b"[console_scripts]\nmcpbudget = mcpbudget.cli:app\n\n"
+    expected = set(payload) | {info + key for key in ("WHEEL", "METADATA", "RECORD")}
+    seen: set[str] = set()
+    files: dict[str, bytes] = {}
     with zipfile.ZipFile(path) as archive:
-        members = [
-            entry
-            for entry in archive.infolist()
-            if entry.filename == f"{STEM}-{version}.dist-info/METADATA"
-        ]
-        if len(members) != 1 or members[0].file_size > MAX_METADATA:
-            raise GateError("Wheel must have one bounded, version-matched METADATA entry.")
-        return archive.read(members[0])
+        for entry in archive.infolist():
+            name = entry.filename.removesuffix("/")
+            unique_path(name, seen)
+            mode = stat.S_IFMT(entry.external_attr >> 16)
+            if entry.orig_filename != entry.filename or mode not in (
+                0,
+                stat.S_IFDIR if entry.is_dir() else stat.S_IFREG,
+            ):
+                raise GateError("Invalid wheel member.")
+            if entry.is_dir():
+                if entry.file_size or not any(k.startswith(name + "/") for k in expected):
+                    raise GateError("Unexpected wheel directory.")
+                continue
+            limit = len(payload[name]) if name in payload else MAX_METADATA
+            if name not in expected or entry.file_size > limit:
+                raise GateError("Unexpected wheel member or size.")
+            files[name] = archive.read(entry)
+    if files.keys() != expected or any(files[k] != v for k, v in payload.items()):
+        raise GateError("Wheel payload differs from the tested source.")
+    _record(files, info + "RECORD")
+    headers = BytesParser(policy=policy.default).parsebytes(files[info + "WHEEL"])
+    for key, value in (
+        ("Wheel-Version", "1.0"),
+        ("Tag", "py3-none-any"),
+        ("Root-Is-Purelib", "true"),
+    ):
+        if headers.get_all(key) != [value]:
+            raise GateError("Invalid WHEEL metadata.")
+    return files[info + "METADATA"]
 
 
-def _sdist_metadata(path: Path, version: str) -> bytes:
+def _sdist_metadata(path: Path, version: str, sources: dict[str, bytes]) -> bytes:
+    expected = {**sources, "pyproject.toml.orig": sources["pyproject.toml"]}
+    required = set(expected) | {"PKG-INFO"}
+    prefix = f"{STEM}-{version}"
+    metadata = b""
     with tarfile.open(path, "r:gz") as archive:
-        members = [
-            entry for entry in archive.getmembers() if entry.name == f"{STEM}-{version}/PKG-INFO"
-        ]
-        if len(members) != 1 or not members[0].isfile() or members[0].size > MAX_METADATA:
-            raise GateError("Sdist must have one bounded, version-matched PKG-INFO entry.")
-        stream = archive.extractfile(members[0])
-        if stream is None:
-            raise GateError("Could not read sdist metadata.")
-        with stream:
-            return stream.read(MAX_METADATA + 1)
+        if source_root(archive) != prefix:
+            raise GateError("Invalid sdist root.")
+        for member in archive.getmembers():
+            name = member.name.removeprefix(prefix + "/")
+            if member.isdir():
+                if member.name != prefix and not any(k.startswith(name + "/") for k in expected):
+                    raise GateError("Unexpected sdist directory.")
+                continue
+            limit = (
+                MAX_METADATA
+                if name in ("pyproject.toml", "PKG-INFO")
+                else len(expected.get(name, b""))
+            )
+            if name not in required or member.size > limit:
+                raise GateError("Unexpected sdist member or size.")
+            required.remove(name)
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise GateError("Unreadable sdist member.")
+            with stream:
+                data = stream.read(limit + 1)
+            if name == "PKG-INFO":
+                metadata = data
+            elif name == "pyproject.toml":
+                # uv emits normalized TOML plus the byte-exact .orig.
+                if json.dumps(tomllib.loads(data.decode()), sort_keys=True) != json.dumps(
+                    tomllib.loads(expected[name].decode()), sort_keys=True
+                ):
+                    raise GateError("Changed project metadata in sdist.")
+            elif data != expected[name]:
+                raise GateError("Sdist differs from the tested source.")
+    if required:
+        raise GateError("Missing source distribution files.")
+    return metadata
 
 
 def _metadata(data: bytes, version: str) -> dict[str, tuple[str, ...]]:
@@ -164,14 +243,43 @@ def _metadata(data: bytes, version: str) -> dict[str, tuple[str, ...]]:
     return fields
 
 
-def _hashes(dist: Path, version: str) -> dict[str, str]:
+def _hashes(dist: Path, version: str, root: Path) -> dict[str, str]:
     wheel, sdist = package_paths(dist, version)
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    patterns = (
+        project.get("tool", {}).get("uv", {}).get("build-backend", {}).get("source-include", [])
+    )
+    sources = {
+        file.relative_to(root).as_posix(): file.read_bytes()
+        for pattern in [*patterns, "src/mcpbudget/**/*", "pyproject.toml", "LICENSE"]
+        for file in root.glob(pattern)
+        if file.is_file() and "__pycache__" not in file.parts and file.suffix != ".pyc"
+    }
+    if not {"LICENSE", "src/mcpbudget/__init__.py"} <= sources.keys():
+        raise GateError("Missing required source files.")
     try:
-        if _metadata(_wheel_metadata(wheel, version), version) != _metadata(
-            _sdist_metadata(sdist, version), version
+        wheel_data = _wheel_metadata(wheel, version, sources)
+        sdist_data = _sdist_metadata(sdist, version, sources)
+        fields = _metadata(wheel_data, version)
+        declared = project["project"]
+        if (
+            wheel_data != sdist_data
+            or fields["Requires-Python"] != (declared["requires-python"],)
+            or fields["Requires-Dist"] != tuple(sorted(declared.get("dependencies", [])))
+            or fields["Provides-Extra"]
         ):
-            raise GateError("Wheel and sdist metadata disagree.")
-    except (OSError, tarfile.TarError, zipfile.BadZipFile):
+            raise GateError("Distribution metadata disagree with each other or the source.")
+    except GateError:
+        raise
+    except (
+        OSError,
+        ValueError,
+        csv.Error,
+        tarfile.TarError,
+        zipfile.BadZipFile,
+        RuntimeError,
+        EOFError,
+    ):
         raise GateError("Cannot read distribution archives.") from None
     result: dict[str, str] = {}
     for path in (wheel, sdist):
@@ -184,26 +292,28 @@ def _checksum_text(hashes: dict[str, str]) -> str:
     return "".join(f"{digest}  {name}\n" for name, digest in sorted(hashes.items()))
 
 
-def seal(root: Path, binding: Binding, dist: Path, proof: Path) -> None:
+def _proof_bytes(root: Path, binding: Binding, dist: Path, proof: Path) -> dict[str, bytes]:
     verify_source(root, binding)
-    _require_receipt(binding, proof)
-    hashes = _hashes(dist, binding.version)
-    with (proof / "release-manifest.json").open("x", encoding="utf-8") as file:
-        json.dump({**_receipt(binding), "artifacts": hashes}, file, indent=2, sort_keys=True)
-        file.write("\n")
-    with (proof / "SHA256SUMS").open("x", encoding="utf-8") as file:
-        file.write(_checksum_text(hashes))
+    receipt = _require_receipt(binding, proof)
+    hashes = _hashes(dist, binding.version, root)
+    manifest = {**_receipt(binding), "receipt_sha256": receipt, "artifacts": hashes}
+    return {
+        "release-manifest.json": (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode(),
+        "SHA256SUMS": _checksum_text(hashes).encode(),
+    }
+
+
+def seal(root: Path, binding: Binding, dist: Path, proof: Path) -> None:
+    for name, data in _proof_bytes(root, binding, dist, proof).items():
+        with (proof / name).open("xb") as file:
+            file.write(data)
 
 
 def verify(root: Path, binding: Binding, dist: Path, proof: Path) -> None:
-    verify_source(root, binding)
-    _require_receipt(binding, proof)
-    hashes = _hashes(dist, binding.version)
-    manifest = json.loads((proof / "release-manifest.json").read_bytes())
-    if manifest != {**_receipt(binding), "artifacts": hashes} or (
-        (proof / "SHA256SUMS").read_text(encoding="utf-8") != _checksum_text(hashes)
-    ):
-        raise GateError("Release binding or artifact hashes do not match the sealed proof.")
+    for name, data in _proof_bytes(root, binding, dist, proof).items():
+        path = proof / name
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
+            raise GateError("Release binding or artifact hashes do not match the sealed proof.")
 
 
 def main() -> None:

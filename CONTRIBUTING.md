@@ -13,7 +13,7 @@ uv lock --check
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy
-uv run --locked pytest -q
+uv run --locked pytest -q --require-semantic
 uv run --locked mcpbudget inspect -c examples/demo.toml --json
 uv run --locked mcpbudget check -c examples/demo.toml --baseline examples/baseline.json --json
 uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision baseline --json
@@ -67,7 +67,11 @@ reviewed commit and release tag. The selected ref must be `refs/tags/vX.Y.Z`,
 not a branch. `expected_version` and `pyproject.toml` must match the tag. The
 workflow checks out the dispatch SHA, peels the tag to the same commit, runs
 mandatory checks before building, and smoke-tests those exact dist files.
-Do not start a dispatch for a local dry run.
+Build both distributions from the checked tag in an empty output directory
+using uv 0.13.7. From that directory, run
+`LC_ALL=C shasum -a 256 *.whl *.tar.gz | sort -k2 | shasum -a 256`
+and supply the resulting hex digest as `expected_checksums_sha`. Verification
+stops on any difference from the reviewed bytes. Do not start a dispatch for a local dry run.
 
 The unprivileged job retains its source test receipt, SHA-256 manifest and
 the two distributions. The PyPI job only downloads artifacts from the same
@@ -76,10 +80,31 @@ It does not rebuild or use PyPI API secrets. PyPI Trusted Publishing and the
 `pypi` environment remain the only publishing configuration. Re-run all jobs
 for a new attempt; a publish-only retry does not reuse an old proof.
 
+Mandatory source and unpacked tests discard inherited `PYTEST_*` settings.
+Keep the locked environment and source trusted. Use a fresh private directory
+for the exact generated proof files. The manifest binds the canonical
+`tested.json` bytes and both archive hashes to the run. The publish job
+checks the three proof digests again before checking both distributions.
+Editing or reformatting proof files invalidates them.
+
+The release gate targets this project's pinned uv layout. It checks unique
+archive paths, the source include list, source bytes, normalized project
+metadata, the console entry point, wheel RECORD and dependency metadata.
+Review the gate when changing the build backend, layout or dependency syntax.
+These checks assume a stable workspace and trusted runner. They cannot
+authenticate fabricated receipts or replace independent CI approval.
+
 The workflow does not attest cross-platform matrices or validate GitHub
 tag protection and environment review rules. Maintain those independently.
 Older refs containing a different version of the workflow do not acquire this
 gate retroactively.
+
+Use uv **0.13.7** for release builds, matching the workflows. Record
+`uv --version` and use Python 3.12. Preserve executable modes when extracting
+the source, especially benchmarks/filesystem/reproduce.sh. Build twice in
+separate clean exports, compare both archives byte for byte and record SHA-256
+with `sha256sum` or `shasum -a 256`. Other uv versions can change the wheel
+generator field and RECORD. Never replace the tested archives after sealing.
 
 To check local archives without a release tag, build outside the source tree
 and test those files without opening a GitHub run:
@@ -87,6 +112,6 @@ and test those files without opening a GitHub run:
 ```sh
 out="$(mktemp -d)"
 uv build --no-sources --no-create-gitignore --out-dir "$out"
-uv run --locked python -m scripts.release_smoke "$out" --version 0.1.1
+uv run --locked python -m scripts.release_smoke "$out" --version 0.2.0
 uv run --locked python scripts/check_sdist.py "$out"/*.tar.gz
 ```

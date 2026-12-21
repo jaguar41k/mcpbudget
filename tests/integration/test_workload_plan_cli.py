@@ -6,11 +6,14 @@ import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from hypothesis import given, seed, settings
+from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from mcpbudget import assertions, suite
@@ -354,3 +357,137 @@ def test_cli_compiles_once_and_reuses_identical_projection(tmp_path: Path) -> No
             assert result.exit_code == 0, (label, result.stdout, result.exception)
             assert build.call_count == 1
             assert extract.call_count == (6 if label in {"run", "live"} else 0)
+
+
+def test_full_projection_preflight_blocks_startup_and_writes(tmp_path: Path) -> None:
+    cfg, trace = _config(
+        tmp_path,
+        assertions=(
+            'unique_ids=false\nexact_records_mode="full"\nexact_records=[{v=1},{v=2},{v=3},{v=4}]'
+        ),
+        add_secondary=True,
+    )
+    output = tmp_path / "out.json"
+    for flags in [(), ("--strict",)]:
+        assert not _json("plan", "-c", cfg, *flags, code=2)["valid"]
+        failure = _json("run", "-c", cfg, *flags, "--allow-calls", "-o", output, code=2)
+        assert failure["error"]["code"] == "config"
+        assert not trace.exists() and not output.exists()
+
+
+def test_size_arg_template_rejects_strict_before_execution(tmp_path: Path) -> None:
+    cfg, trace = _config(tmp_path)
+    cfg.write_text(cfg.read_text().replace('size_arg = "size"', 'size_arg = "n_{page}"'))
+    preview = _json("plan", "-c", cfg)
+    assert preview["valid"] and preview["issues"][0]["code"] == "arguments.literal_template_key"
+    assert "n_{page}" not in json.dumps(preview)
+    assert not _json("plan", "-c", cfg, "--strict", code=2)["valid"]
+    failure = _json("run", "-c", cfg, "--strict", "--allow-calls", code=2)
+    assert failure["error"]["code"] == "strict_plan"
+    assert not trace.exists()
+
+
+def test_primary_name_keeps_distinct_roles_in_plan_and_diagnostics(tmp_path: Path) -> None:
+    cfg, trace = _config(tmp_path, assertions="unique_ids=true", add_secondary=True)
+    config = cfg.read_text().replace('name = "sizes"', 'name = "primary"')
+    cfg.write_text(config.replace("expected_page_counts = [2, 2]", "unique_ids=true"))
+    report = _json("plan", "-c", cfg)
+    checks = report["scenarios"][0]["sizes"][0]["checks"]
+    expected = [("primary", "primary"), ("secondary", "primary")]
+    assert [(item["role"], item["name"]) for item in checks] == expected
+    assert [(item["role"], item["check"]) for item in report["issues"]] == expected
+    text = _invoke("workload", "plan", "-c", cfg)
+    assert "primary check" in text and "secondary check 'primary'" in text
+    cfg.write_text(config.replace("[2, 2]", "[4]"))
+    issue = _json("plan", "-c", cfg, code=2)["issues"][0]
+    assert (issue["role"], issue["check"]) == ("secondary", "primary")
+    assert not trace.exists()
+
+
+def test_crossed_identifiers_fail_before_io(tmp_path: Path) -> None:
+    cfg, trace = _config(
+        tmp_path,
+        assertions="""
+ordered=false
+exact_records_mode="full"
+exact_records=[{id="a",alt="x"},{id="b",alt="y"}]
+[[scenarios.checks]]
+name="other"
+extract={adapter="structured_json",path=["items"]}
+[scenarios.checks.assert]
+ordered=false
+id_field="alt"
+exact_records_mode="full"
+exact_records=[{id="a",alt="y"},{id="b",alt="x"}]
+""",
+    )
+    out, csv = tmp_path / "result.json", tmp_path / "result.csv"
+    for path in [out, csv]:
+        path.write_bytes(b"keep")
+    for mode in [(), ("--strict",)]:
+        assert not _json("plan", "-c", cfg, *mode, code=2)["valid"]
+        for cmd in [("run",), ("check", "--baseline", str(tmp_path / "absent.json"))]:
+            doc = _json(*cmd, "-c", cfg, *mode, "--allow-calls", "-o", out, "--csv", csv, code=2)
+            assert doc["error"]["code"] == "config"
+            assert not trace.exists()
+            assert out.read_bytes() == csv.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_closed_witness_rejected_before_io(tmp_path: Path, partial: bool) -> None:
+    common = """
+ordered=false
+exact_records_mode="full"
+exact_records=[{id="a",alt="x"},{id="b",alt="y"}]
+[[scenarios.checks]]
+name="alt"
+extract={adapter="structured_json",path=["items"]}
+[scenarios.checks.assert]
+id_field="alt"
+"""
+    extra = (
+        """
+ordered=false
+exact_records=[{id="b",alt="x"},{id="a",alt="y"}]
+"""
+        if partial
+        else """
+expected_ids=["y","x"]
+[[scenarios.checks]]
+name="order"
+extract={adapter="structured_json",path=["items"]}
+assert={expected_ids=["a","b"]}
+"""
+    )
+    cfg, trace = _config(tmp_path, assertions=common + extra)
+    report = tmp_path / "result.json"
+    report.write_bytes(b"keep")
+    preview = _json("plan", "-c", cfg, "--strict", code=2)
+    assert preview == _json("plan", "-c", cfg, "--strict", code=2)
+    for command in [("run",), ("check", "--baseline", str(tmp_path / "absent.json"))]:
+        result = _json(*command, "-c", cfg, "--allow-calls", "-o", report, code=2)
+        assert result["error"]["code"] == "config"
+        assert not trace.exists() and report.read_bytes() == b"keep"
+
+
+@seed(33004)
+@settings(max_examples=4, database=None, deadline=None, print_blob=True)
+@given(st.integers(min_value=0, max_value=1000))
+def test_generated_live_offline_budget(cap: int) -> None:
+    with TemporaryDirectory() as work:
+        root = Path(work)
+        cfg, trace = _config(root, repeats=1, warmup=0, add_secondary=True)
+        reference, current = root / "base.json", root / "measured.json"
+        _json("run", "-c", cfg, "--allow-calls", "--omit-timing", "-o", reference)
+        cfg.write_text(cfg.read_text() + f"\n[budgets]\nmax_response_tokens={cap}\n")
+        args = ("check", "-c", cfg, "--strict", "--baseline", reference)
+        expected = (
+            0
+            if json.loads(reference.read_text())["scenarios"][0]["results"][0]["response_tokens"]
+            <= cap
+            else 1
+        )
+        live = _json(*args, "--allow-calls", "--omit-timing", "-o", current, code=expected)
+        before = trace.read_bytes()
+        assert live == _json(*args, "--current", current, code=expected)
+        assert trace.read_bytes() == before

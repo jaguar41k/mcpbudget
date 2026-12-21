@@ -1,6 +1,63 @@
 # MCPBudget project status
 
-Updated 2026-12-17.
+## Phase 4 · 0.2.0
+
+Independent review of the release candidate on Linux x86_64 found no blocking
+defects. The optional client demo passed all nine tests with SOCKS support.
+Runtime requirements and workload format 2 are unchanged. See ROADMAP.md for
+known limits of planning. Release checks include hosted CI on the final commit,
+exact tag verification and matching distribution hashes before publication.
+See [GitHub Releases](https://github.com/jaguar41k/mcpbudget/releases) for published versions.
+
+[Tentative roadmap](ROADMAP.md) after 0.2.0 covers Developer Experience
+(0.2.1), Multi-tokenizer and Context Analysis (0.3.0), Verified A/B Experiments
+(0.4.0), Client-aware Delivery (0.5.0), Session Analysis (0.6.0) and possible
+future Context Advisor work. Sections below are historical snapshots.
+
+## Strict Workload Planning Phase 3.3 (local validation)
+
+* Phase 3.2 input on f72cf5f preserved. The bounded model reproduced 731
+  false accepts in 3,045 combinations with a complete collection. A partial
+  constraint on another key or two incompatible ID sequences could slip
+  through preflight. The corrected planner matched every case in this corpus
+  and all 41,472 original pairs. See [validation limits](docs/semantic-validation.md).
+* CI, source release checks and sdist tests require execution of the oracle
+  and seeded properties. Hypothesis is a development dependency only.
+  The first 450 generated unit cases and four local live/replay cases passed.
+  Full environment logs are kept with the review snapshot outside the package.
+* No version or evidence identity change. Independent acceptance, Windows,
+  Linux x86_64, hosted workflows and any Phase 4 decision are outstanding.
+
+## Strict Workload Planning Phase 3.2 (local review candidate)
+
+* Preserved Phase 3.1 on f72cf5f. Reproduced the crossed-ID plan and tool
+  call. Full lists now agree on row associations across identifier choices.
+  A finite oracle found 4,888 false accepts before the change and zero
+  discrepancies afterwards across 41,472 generated pairs.
+* Local focused checks passed for all 18 new planning cases and 28 release
+  tests. Release verification binds canonical proof bytes and checks the
+  contents of both distributions against the source. Full validation logs
+  and exact patches are kept outside the package for review.
+* 0.2.0 is unreleased. Package and lock remain 0.1.1 pending Phase 4.
+  Independent acceptance, final version, hosted CI on the final revision,
+  release approvals and publication are outstanding. See the migration guide
+  before using 0.1.1 tree measurements.
+
+## Strict Workload Planning Phase 3.1 (local corrective work)
+
+* Base `f72cf5f` on `feature/strict-workload-planning`. The review reproduced
+  14 discrepancies across 23 cases. The additional name collision was
+  visible in the preview when a secondary check was named `primary`.
+* Shared full records now account for required ID columns, including
+  unordered records. Template-key diagnostics cover `size_arg`. Plan JSON
+  and text distinguish check roles. Measurement format 2 is unchanged.
+* The first 16 targeted tests failed before the fixes and passed afterwards.
+  Three more tests cover invalid, duplicated and unexpected identifiers
+  in an unordered list keyed by another field. The independent verification
+  record is kept separately from the distribution.
+* No version bump, hosted CI or release. Windows and Linux x86_64 remain
+  outstanding. Before upgrading from 0.1.1, regenerate both measurements
+  for workloads using the changed tree projection described in the contract.
 
 ## Strict Workload Planning Phase 3 (ready for independent review)
 

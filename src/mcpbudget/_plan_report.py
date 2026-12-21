@@ -9,7 +9,9 @@ from .assertions import AssertionSpec, ExtractConfig
 from .models import InspectionError
 
 
-def _check_description(name: str, extract: ExtractConfig, spec: AssertionSpec) -> dict[str, Any]:
+def _check_description(
+    role: suite.CheckRole, name: str, extract: ExtractConfig, spec: AssertionSpec
+) -> dict[str, Any]:
     active = {
         "count": spec.expected_count is not None,
         "unique_ids": spec.unique_ids,
@@ -23,6 +25,7 @@ def _check_description(name: str, extract: ExtractConfig, spec: AssertionSpec) -
     }
     return {
         "name": name,
+        "role": role,
         "adapter": extract.adapter,
         "active": [check for check, enabled in active.items() if enabled],
         "expected_count": spec.expected_count,
@@ -42,9 +45,9 @@ def _scope(
     checks = 0
     for size in scenario.size_plans:
         descriptions = [
-            _check_description("primary", primary, size.assertions),
+            _check_description("primary", "primary", primary, size.assertions),
             *(
-                _check_description(check.name, check.extract, check.assertions)
+                _check_description("secondary", check.name, check.extract, check.assertions)
                 for check in size.secondary_checks
             ),
         ]
@@ -138,6 +141,10 @@ def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
     return result
 
 
+def _check_label(role: str, name: str) -> str:
+    return "primary check" if role == "primary" else f"secondary check '{name}'"
+
+
 def render(result: dict[str, Any]) -> str:
     state = "accepted" if result["valid"] else "rejected"
     strict = " (strict)" if result["strict"] else ""
@@ -157,12 +164,15 @@ def render(result: dict[str, Any]) -> str:
             lines.append(f"Call budget: {limits['max_total_calls']}.")
         if limits["max_total_duration_seconds"] is not None:
             lines.append(f"Duration budget: {limits['max_total_duration_seconds']} seconds.")
-        lines.extend(
-            f"  {item['scenario']} ({item['tool']}): sizes "
-            f"{', '.join(str(row['size']) for row in item['sizes'])}; "
-            f"{item['pages']} pages, {item['estimated_calls']['total']} calls"
-            for item in result["scenarios"]
-        )
+        for item in result["scenarios"]:
+            lines.append(
+                f"  {item['scenario']} ({item['tool']}): sizes "
+                f"{', '.join(str(row['size']) for row in item['sizes'])}; "
+                f"{item['pages']} pages, {item['estimated_calls']['total']} calls"
+            )
+            checks = item["sizes"][0]["checks"]
+            if len(checks) > 1:
+                lines.append("    " + ", ".join(_check_label(c["role"], c["name"]) for c in checks))
     issues = sorted(
         result["issues"], key=lambda item: {"error": 0, "warning": 1, "info": 2}[item["severity"]]
     )
@@ -170,6 +180,8 @@ def render(result: dict[str, Any]) -> str:
         where = f" {issue['scenario']}" if issue["scenario"] is not None else ""
         if issue["size"] is not None:
             where += f"@{issue['size']}"
+        if issue["role"] is not None:
+            where += " " + _check_label(issue["role"], issue["check"])
         lines.append(
             f"{issue['severity'].upper()} {issue['code']}{where}: "
             f"{issue['message']} {issue['hint']}"

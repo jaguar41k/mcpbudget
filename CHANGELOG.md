@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.2.0 — Strict workload planning
+
+* Strict Workload Planning resolves arguments, manifest entries and shared
+  projections before connection. Per-page validation checks ordered page
+  sizes as well as total counts. Runtime assertions remain authoritative.
+* Semantic validation now includes 41,472 pairs, multi-rule witnesses and
+  generated cases. Unassigned partial positions and cyclic partial joins
+  can still pass planning. See [limits](docs/semantic-validation.md).
+* Compare full collections using one shared index where applicable. In the
+  local Phase 3.3 two-set test at 100,000 rows, median validation fell from
+  737.50 to 117.04 ms versus Phase 3.2. This excludes setup and network time.
+* Verify trial evidence and derived values on replay. A shared duration
+  limit includes startup and cleanup. Timeouts protect existing outputs.
+* The optional client demo includes SOCKS support for SDK initialization.
+  Existing CLI codes, TOML version 1 and workload format 2 remain in use.
+
+* Preview a local workload with `mcpbudget workload plan -c PATH`. Use
+  `--strict` on plan, run or check to block warnings before any server
+  contact. Preview shows call counts, check roles and diagnostics.
+* Enforce optional total call and duration limits. Check per-page counts,
+  preserve line whitespace or require full record equality when requested.
+* Reject contradictory full rows even when checks on the same extracted
+  list use different identifiers. Resolve manifest and inline rules together.
+  Literal template keys in `size_arg` now get the same warning as other keys.
+* Tree projection rejects metadata collisions. [Read the migration guide](docs/workload-migration.md)
+  before reusing format 2 measurements. Both sides of affected comparisons
+  must be measured again. Total call or duration limits and budget changes alone do not
+  invalidate evidence.
+* Harden release checks for source and artifact contents, duplicate members,
+  test selection and exact receipt bytes. No new runtime dependencies.
+
 ## 0.1.1 — Urgent correctness recovery hotfix
 
 **Breaking change for workload evidence.** [Regenerate both sides and invalidate CI caches](docs/workload-migration.md).

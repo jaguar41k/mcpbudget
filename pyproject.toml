@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "mcpbudget-cli"
-version = "0.1.1"
+version = "0.2.0"
 description = "Reproducible, correctness-aware context consumption regression testing for MCP servers"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -20,7 +20,7 @@ keywords = [
   "ci",
 ]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
@@ -55,8 +55,10 @@ Changelog = "https://github.com/jaguar41k/mcpbudget/blob/main/CHANGELOG.md"
 [dependency-groups]
 client-demo = [
     "openai-agents==0.27.0",
+    "socksio==1.0.0",
 ]
 dev = [
+  "hypothesis>=6.100,<7",
   "mypy>=2.4,<3",
   "pytest>=9.2,<10",
   "pytest-asyncio>=1.5,<2",

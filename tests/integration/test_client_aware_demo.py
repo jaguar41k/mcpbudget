@@ -350,3 +350,23 @@ def test_negative_malformed_or_boolean_provider_usage_rejected_to_null() -> None
         "total_tokens": None,
         "cached_input_tokens": None,
     }
+
+
+def test_socks_proxy_initialization_in_clean_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Agents SDK creates its exporter client even when disabling tracing."""
+    import subprocess
+
+    monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:9")
+    monkeypatch.delenv("all_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "from agents import set_tracing_disabled; set_tracing_disabled(True)",
+        ],
+        timeout=30,
+        check=True,
+    )

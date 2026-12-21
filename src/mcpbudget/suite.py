@@ -207,6 +207,9 @@ class WorkloadSuiteConfig(_Strict):
         return self
 
 
+CheckRole = Literal["primary", "secondary"]
+
+
 @dataclass(frozen=True, slots=True)
 class PlanIssue:
     code: str
@@ -216,6 +219,7 @@ class PlanIssue:
     scenario: str | None = None
     size: int | None = None
     check: str | None = None
+    role: CheckRole | None = None
 
 
 class PlanRejected(InspectionError):
@@ -586,6 +590,8 @@ def _compose_for_plan(
     scenario: str,
     size: int,
     name: str,
+    *,
+    role: CheckRole = "primary",
 ) -> AssertionSpec:
     try:
         return compose_assertions(spec, entry, size)
@@ -599,12 +605,19 @@ def _compose_for_plan(
                 scenario,
                 size,
                 name,
+                role,
             )
         ) from None
 
 
 def _require_page_shape(
-    spec: AssertionSpec, call_count: int, scenario: str, size: int, name: str
+    spec: AssertionSpec,
+    call_count: int,
+    scenario: str,
+    size: int,
+    name: str,
+    *,
+    role: CheckRole = "primary",
 ) -> None:
     if spec.expected_page_counts is not None and len(spec.expected_page_counts) != call_count:
         raise PlanRejected(
@@ -616,12 +629,19 @@ def _require_page_shape(
                 scenario,
                 size,
                 name,
+                role,
             )
         )
 
 
 def _quality_issues(
-    scenario: str, size: int, name: str, extract: ExtractConfig, spec: AssertionSpec
+    scenario: str,
+    size: int,
+    name: str,
+    extract: ExtractConfig,
+    spec: AssertionSpec,
+    *,
+    role: CheckRole = "primary",
 ) -> list[PlanIssue]:
     issues = []
     if spec.expected_count is None:
@@ -634,6 +654,7 @@ def _quality_issues(
                 scenario,
                 size,
                 name,
+                role,
             )
         )
     if extract.adapter == "text_lines" and extract.trailing_size and not extract.prefix_tags:
@@ -646,6 +667,7 @@ def _quality_issues(
                 scenario,
                 size,
                 name,
+                role,
             )
         )
     if extract.adapter == "text_lines" and "line_whitespace" not in extract.model_fields_set:
@@ -658,6 +680,7 @@ def _quality_issues(
                 scenario,
                 size,
                 name,
+                role,
             )
         )
     if extract.adapter != "text_lines" and (
@@ -672,6 +695,7 @@ def _quality_issues(
                 scenario,
                 size,
                 name,
+                role,
             )
         )
     if extract.flatten_children is None and extract.name_field != "name":
@@ -684,6 +708,7 @@ def _quality_issues(
                 scenario,
                 size,
                 name,
+                role,
             )
         )
     if spec.exact_records_mode == "full" and spec.exact_records is None:
@@ -696,16 +721,20 @@ def _quality_issues(
                 scenario,
                 size,
                 name,
+                role,
             )
         )
     return issues
 
 
+def _is_template_key(key: str) -> bool:
+    return "{size}" in key or "{page}" in key
+
+
 def _has_template_keys(value: Any) -> bool:
     if isinstance(value, dict):
         return any(
-            "{size}" in key or "{page}" in key or _has_template_keys(child)
-            for key, child in value.items()
+            _is_template_key(key) or _has_template_keys(child) for key, child in value.items()
         )
     return isinstance(value, list) and any(_has_template_keys(child) for child in value)
 
@@ -743,7 +772,11 @@ def build_workload_plan(
     issues: list[PlanIssue] = []
 
     for scenario in config.scenarios:
-        if _has_template_keys(scenario.arguments) or _has_template_keys(scenario.pages):
+        if (
+            (scenario.size_arg is not None and _is_template_key(scenario.size_arg))
+            or _has_template_keys(scenario.arguments)
+            or _has_template_keys(scenario.pages)
+        ):
             issues.append(
                 PlanIssue(
                     "arguments.literal_template_key",
@@ -792,6 +825,7 @@ def build_workload_plan(
                                 scenario.name,
                                 size,
                                 check.name,
+                                role="secondary",
                             )
                         ),
                     )
@@ -851,8 +885,14 @@ def build_workload_plan(
             projections = {_projection_key(scenario.extract): [primary]}
             for secondary in per_size_secondary[size]:
                 extract, spec = original_checks[secondary.name], secondary.assertions
-                _require_page_shape(spec, len(calls), scenario.name, size, secondary.name)
-                issues.extend(_quality_issues(scenario.name, size, secondary.name, extract, spec))
+                _require_page_shape(
+                    spec, len(calls), scenario.name, size, secondary.name, role="secondary"
+                )
+                issues.extend(
+                    _quality_issues(
+                        scenario.name, size, secondary.name, extract, spec, role="secondary"
+                    )
+                )
                 projections.setdefault(_projection_key(extract), []).append(spec)
             for specs in projections.values():
                 if len(specs) > 1:

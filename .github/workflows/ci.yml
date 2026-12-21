@@ -20,11 +20,12 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked mypy
+      - run: uv run --locked mypy -p scripts
       - run: uv run --locked mypy benchmarks/filesystem/generate_fixtures.py
 
   test:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -38,13 +39,19 @@ jobs:
           - os: ubuntu-latest
             python: "3.14"
           - os: macos-latest
+            python: "3.11"
+          - os: macos-latest
             python: "3.12"
+          - os: macos-latest
+            python: "3.13"
           - os: macos-latest
             python: "3.14"
           - os: windows-latest
             python: "3.11"
           - os: windows-latest
             python: "3.12"
+          - os: windows-latest
+            python: "3.13"
           - os: windows-latest
             python: "3.14"
     steps:
@@ -58,7 +65,7 @@ jobs:
       - run: uv sync --locked
       - name: Prepare tokenizer data
         run: uv run --locked python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"
-      - run: uv run --locked pytest -q
+      - run: uv run --locked pytest -q --require-semantic
       - run: uv build --no-sources
       - name: Run shipped tests outside the checkout
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
@@ -68,9 +75,12 @@ jobs:
         run: |
           set -euo pipefail
           uv run --locked python - <<'PY'
-          import json, os, subprocess, sys
+          import json, os, subprocess, sys, tomllib
           from pathlib import Path
 
+          # The reviewed catalog pins the SDK version as part of its identity.
+          locked = Path(os.environ["RUNNER_TEMP"]) / "mcpbudget-runtime.txt"
+          subprocess.run(["uv", "export", "--locked", "--no-dev", "--no-emit-project", "-o", str(locked)], check=True, stdout=subprocess.DEVNULL)
           for kind, pattern in (("wheel", "*.whl"), ("sdist", "*.tar.gz")):
               matches = sorted(Path("dist").glob(pattern))
               assert len(matches) == 1, matches
@@ -81,7 +91,8 @@ jobs:
               bin_dir = venv_dir / ("Scripts" if os.name == "nt" else "bin")
               py_exe = bin_dir / ("python.exe" if os.name == "nt" else "python")
               cli_exe = bin_dir / ("mcpbudget.exe" if os.name == "nt" else "mcpbudget")
-              subprocess.run(["uv", "pip", "install", "--python", str(py_exe), str(artifact)], check=True)
+              subprocess.run(["uv", "pip", "install", "--python", str(py_exe), "-r", str(locked)], check=True)
+              subprocess.run(["uv", "pip", "install", "--python", str(py_exe), "--no-deps", str(artifact)], check=True)
               env = {**os.environ, "PATH": f"{bin_dir.resolve()}{os.pathsep}{os.environ.get('PATH', '')}"}
               subprocess.run(
                   [str(py_exe), "-c", "import mcpbudget; assert mcpbudget.DISTRIBUTION_NAME == 'mcpbudget-cli'"],
@@ -89,7 +100,8 @@ jobs:
                   env=env,
               )
               ver = subprocess.run([str(cli_exe), "--version"], check=True, capture_output=True, text=True, env=env)
-              assert ver.stdout.strip().startswith("mcpbudget "), ver.stdout
+              expected = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+              assert ver.stdout.strip() == f"mcpbudget {expected}", ver.stdout
               subprocess.run([str(cli_exe), "--help"], check=True, capture_output=True, text=True, env=env)
               insp = subprocess.run([str(cli_exe), "inspect", "-c", "examples/demo.toml", "--json"], check=True, capture_output=True, text=True, env=env)
               assert json.loads(insp.stdout)["total_schema_tokens"] == 171

@@ -243,6 +243,20 @@ class AssertionSpec(_Strict):
     cross_page_unique: bool = False
     expected_total_ids: list[NonEmptyId] | None = None
 
+    def requires_unique_ids(self) -> bool:
+        return (
+            self.unique_ids
+            or self.cross_page_unique
+            or (not self.ordered and self.exact_records is not None)
+        )
+
+    def requires_id(self) -> bool:
+        return (
+            self.requires_unique_ids()
+            or self.expected_ids is not None
+            or self.expected_total_ids is not None
+        )
+
     @model_validator(mode="after")
     def validate_assertions(self) -> Self:
         if self.expected_values is not None:
@@ -318,7 +332,8 @@ def compose_assertions(
     if len(counts) > 1:
         conflict()
     count = next(iter(counts), None)
-    unique = spec.unique_ids or spec.cross_page_unique or (records is not None and not spec.ordered)
+    unique = spec.requires_unique_ids()
+    needs_id = spec.requires_id()
     expected = ids if ids is not None else total
     if ids is not None and total is not None and Counter(ids) != Counter(total):
         conflict()
@@ -329,7 +344,7 @@ def compose_assertions(
     if count != 0:
         if any(key in common and common[key] is None for key in spec.required_fields):
             conflict()
-        if spec.id_field in common and (unique or expected is not None):
+        if spec.id_field in common and needs_id:
             fixed_id = _extract_id(common, spec.id_field)
             if fixed_id is None or (unique and count is not None and count > 1):
                 conflict()
@@ -340,7 +355,7 @@ def compose_assertions(
     for index, record in enumerate(records or []):
         if spec.exact_records_mode == "full":
             required = set(spec.required_fields) | common.keys()
-            if unique or expected is not None:
+            if needs_id:
                 required.add(spec.id_field)
             if required - record.keys():
                 conflict()
@@ -348,7 +363,7 @@ def compose_assertions(
             conflict()
         if any(key in record and record[key] is None for key in spec.required_fields):
             conflict()
-        if spec.id_field in record and (unique or expected is not None):
+        if spec.id_field in record and needs_id:
             value = _extract_id(record, spec.id_field)
             if value is None:
                 raise InspectionError("config", "Invalid required identifier in exact_records.")
@@ -364,6 +379,100 @@ def compose_assertions(
     )
 
 
+def _closed_projection(specs: list[AssertionSpec]) -> bool:
+    """Check a known collection directly when its order is fixed or irrelevant.
+
+    Return False if some positions are still unknown, so that the ordinary
+    shared-field and position checks can apply without inventing an order.
+    """
+    full = [
+        spec
+        for spec in specs
+        if spec.exact_records_mode == "full" and spec.exact_records is not None
+    ]
+    if not full:
+        return False
+
+    anchor = next((spec for spec in full if spec.ordered), full[0])
+    rows = anchor.exact_records or []
+    fixed = anchor.ordered or len(rows) <= 1
+
+    def conflict() -> None:
+        raise InspectionError("config", "Conflicting record constraints for identical extractors.")
+
+    # Composition already checked each complete list against its own rules.
+    # Compare those lists once, without computing runtime error statistics.
+    # Keep one index for all unordered matches, irrespective of their own keys.
+    unordered = next((spec for spec in full if not spec.ordered), None)
+    if len(full) > 1:
+        try:
+            expected = (
+                _index_unordered_exact_records(rows, unordered.id_field)
+                if unordered is not None
+                else {}
+            )
+            for spec in full:
+                if spec is anchor:
+                    continue
+                other = spec.exact_records or []
+                if spec.ordered:
+                    if not _values_equal(rows, other):
+                        conflict()
+                elif unordered is not None and not _values_equal(
+                    expected, _index_unordered_exact_records(other, unordered.id_field)
+                ):
+                    conflict()
+        except ValueError:
+            raise InspectionError("config", "Conflicting full record identifiers.") from None
+
+    remaining = [s for s in specs if s.exact_records is None or s.exact_records_mode != "full"]
+    positional = [
+        s
+        for s in remaining
+        if s.ordered and (s.expected_ids is not None or s.exact_records is not None)
+    ]
+    # A sequence of distinct IDs fixes the only possible permutation. An
+    # ordered partial list can supply it too. Never depend on which complete
+    # list came first when choosing columns to try.
+    if not fixed and positional:
+        fields = sorted({s.id_field for s in specs if s.requires_id()})
+        for spec in positional:
+            for field in fields:
+                ids: list[str | None]
+                if field == spec.id_field and spec.expected_ids is not None:
+                    ids = list(spec.expected_ids)
+                elif spec.exact_records is not None:
+                    ids = [_extract_id(row, field) for row in spec.exact_records]
+                else:
+                    continue
+                if None in ids or len(set(ids)) != len(rows):
+                    continue
+                try:
+                    indexed = _index_unordered_exact_records(rows, field)
+                    rows = [indexed[key] for key in ids if key is not None]
+                except (KeyError, ValueError):
+                    conflict()
+                fixed = True
+                break
+            if fixed:
+                break
+
+    for spec in remaining:
+        # Without a fixed order, still verify all order-independent facts.
+        check = spec
+        if not fixed and spec.ordered:
+            check = spec.model_copy(update={"ordered": False, "exact_records": None})
+        if not evaluate_assertions(rows, check).correct:
+            conflict()
+        if check.cross_page_unique or check.expected_total_ids is not None:
+            # Page vectors were reconciled separately. Both ID predicates
+            # apply to the union of all pages.
+            union = check.model_copy(update={"expected_page_counts": None})
+            if evaluate_cross_page([rows], union):
+                conflict()
+    return fixed or not positional
+
+
 def validate_shared_projection(specs: list[AssertionSpec]) -> None:
     """Check necessary conditions for one extracted list, after per-size composition."""
     counts = {s.expected_count for s in specs if s.expected_count is not None}
@@ -376,7 +485,7 @@ def validate_shared_projection(specs: list[AssertionSpec]) -> None:
         raise InspectionError("config", "Conflicting page counts for identical extractors.")
     # Per-record predicates alone may all hold on an empty list.
     count = next(iter(counts), 0)
-    if not count:
+    if not count or _closed_projection(specs):
         return
 
     def conflict() -> None:
@@ -396,7 +505,10 @@ def validate_shared_projection(specs: list[AssertionSpec]) -> None:
 
     ordered_rows: dict[int, dict[str, Any]] = {}
     ordered_full: dict[int, set[str]] = {}
-    full_required = required | constants.keys()
+    # A full row closes the key set for every check sharing this projection.
+    # An ID may be mandatory even when no check lists it in required_fields.
+    id_fields = {s.id_field for s in specs if s.requires_id()}
+    full_required = required | constants.keys() | id_fields
     for spec in specs:
         if spec.ordered:
             for index, row in enumerate(spec.exact_records or []):
@@ -410,12 +522,9 @@ def validate_shared_projection(specs: list[AssertionSpec]) -> None:
 
     # ID requirements constrain the same column only. An unordered list
     # supplies a multiset, never positional information.
-    for field in {s.id_field for s in specs}:
+    for field in sorted({s.id_field for s in specs}):
         group = [s for s in specs if s.id_field == field]
-        unique = any(
-            s.unique_ids or s.cross_page_unique or (not s.ordered and s.exact_records is not None)
-            for s in group
-        )
+        unique = any(s.requires_unique_ids() for s in group)
         sequence: list[str] | None = None
         total: list[str] | None = None
         for spec in group:
@@ -443,6 +552,23 @@ def validate_shared_projection(specs: list[AssertionSpec]) -> None:
             None,
             None,
         )
+        # A closed list keyed on another column also fixes this column's
+        # values. Check its multiset without imposing the list's storage order.
+        if field in id_fields:
+            for spec in specs:
+                if (
+                    not spec.ordered
+                    and spec.id_field != field
+                    and spec.exact_records_mode == "full"
+                    and spec.exact_records is not None
+                ):
+                    compose_assertions(
+                        common.model_copy(
+                            update={"expected_ids": None, "exact_records": spec.exact_records}
+                        ),
+                        None,
+                        None,
+                    )
         keyed: dict[str, dict[str, Any]] = {}
         keyed_full: dict[str, set[str]] = {}
         for spec in group:

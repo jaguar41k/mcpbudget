@@ -41,6 +41,10 @@ an ordered scenario/size inventory. Each size gives its page count and active
 checks. Per-scenario and workload totals separately count measured and warmup
 calls; a non-paginated size counts as one page. Assertion totals count active
 predicate types by check and configured size, not instances across repeats.
+Each check includes a `role` of `primary` or `secondary`. Use the pair
+`(role, name)` to identify a check, since a secondary check can be named
+`primary`. Diagnostics for a specific check supply the same `role` and
+the name in `check`. Other diagnostics have a null role.
 Plan version 1 is separate from measurement format 2.
 
 A diagnostic has a stable `code`, `severity`, `message`, remediation `hint`, and
@@ -57,7 +61,10 @@ without scenario inventory if there is no executable plan.
 
 Warnings cover missing completeness, literal template keys, inactive settings,
 implicit whitespace trimming, and more than 10,000 calls without an explicit
-call budget. That threshold is advisory in normal mode. Intentional duplicate
+call budget. The `arguments.literal_template_key` warning covers literal
+`{size}` and `{page}` in keys supplied through `size_arg`, `arguments` and
+`pages`, including nested keys. Only values support substitution.
+The call count threshold is advisory in normal mode. Intentional duplicate
 sequences allowed by `allow_duplicate_calls` report as information; the waiver
 still applies only between sizes of that scenario.
 
@@ -123,6 +130,19 @@ listed values recursively with exact JSON types and keys.
 match, in ordered or ID-keyed matching. Both modes reject extra nested keys
 inside an expected object and keep `true` distinct from `1`. The setting does
 not change `expected_values`, which is still a listed-field predicate.
+
+Checks reading the same records share field requirements. If one uses
+`full` and another requires unique IDs, each expected record must include
+the required ID field, even when the first check disables `unique_ids`.
+An explicitly empty result remains valid when all counts allow it.
+
+Two full lists must also agree on which values occur together. For example,
+`(id=a, alt=x), (id=b, alt=y)` conflicts with `(id=a, alt=y), (id=b, alt=x)`
+even if one list uses `id` and the other uses `alt`. Reordering whole rows
+is allowed for unordered matching. A contradiction returns `config.invalid`
+in preview and a configuration error in run/check before startup. Planning
+checks these necessary conditions without searching every possible solution
+for partial records or joining unrelated paths.
 
 Changing the effective basis of a check changes its fingerprint. Retake
 the baseline; old totals cannot prove a new per-page, normalization or

@@ -43,6 +43,7 @@ Discovery over stdio still executes the specified program, and Streamable HTTP s
 
 | Version | Supported |
 | --- | --- |
+| `0.2.x` | Yes |
 | `0.1.x` | Yes |
 | `< 0.1.0` | No |
 
@@ -59,8 +60,6 @@ Include:
 * Potential security impact and any suggested mitigation.
 
 Never include real credentials, private tool names, private URLs, or unredacted server logs in reports.
-
-> **Maintainer pre-launch check:** Before making the repository public or announcing `v0.1.0`, confirm **Private vulnerability reporting** is enabled under `Settings -> Code security -> Private vulnerability reporting` on `https://github.com/jaguar41k/mcpbudget` (or add a dedicated security contact email in this file before public announcement).
 
 ### Output destinations
 

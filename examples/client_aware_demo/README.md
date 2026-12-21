@@ -1,10 +1,10 @@
 # Experimental Client-Aware Pre-API Capture Prototype
 
-> **Experimental prototype on a local branch:** Not part of `MCPBudget v0.1.1` stable `main`, does not modify workload format 2 semantics, and requires no external API keys or network calls.
+> **Experimental prototype in the 0.2.0 source tree:** This optional demo preserves workload format 2 semantics and requires no external API keys or network calls.
 
 ## Purpose
 
-MCPBudget `v0.1.1` measures MCP wire channels (`CallToolResult`, `content[].text`, `structuredContent`), but different MCP clients and agent SDKs forward different representations to a model API—and multi-turn agent loops re-transmit earlier tool outputs on subsequent model requests.
+MCPBudget `v0.2.0` measures MCP wire channels (`CallToolResult`, `content[].text`, `structuredContent`), but different MCP clients and agent SDKs forward different representations to a model API—and multi-turn agent loops re-transmit earlier tool outputs on subsequent model requests.
 
 This prototype demonstrates **observing actual client forwarding** directly before the model API call using a real supported agent SDK: **`openai-agents==0.27.0`** (`Agent`, `Runner`, `OpenAIResponsesModel`, `MCPServerStdio`) talking to a local stdio MCP server (`synthetic_dual_server.py`) with `set_tracing_disabled(True)`.
 
@@ -33,6 +33,10 @@ From `uv run --locked python -m examples.client_aware_demo.demo` ([sample-captur
 3. **Multi-turn conversation-history amplification:** Across 3 sequential paginated tool calls (`4` model API requests), `call_p1` is transmitted `3×`, `call_p2` `2×`, and `call_p3` `1×`, doubling cumulative forwarded tool-output tokens (`3,464` vs. `1,733` unique). A single 30-row call avoids retransmission (`1,601` cumulative, `1.00×`) at the cost of a larger single-call payload.
 
 ## Reproducibility
+
+Use the locked development environment. The client-demo group includes
+socksio because disabling tracing initializes an SDK HTTP client that
+honors proxy variables. The CLI has no new runtime requirement.
 
 ```sh
 uv sync --locked

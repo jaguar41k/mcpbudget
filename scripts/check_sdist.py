@@ -6,29 +6,55 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import unicodedata
 from pathlib import Path
+
+
+def test_environment() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")
+        and not key.upper().startswith("PYTEST_")
+    }
+
+
+def unique_path(name: str, seen: set[str]) -> None:
+    key = unicodedata.normalize("NFD", name.casefold())
+    if (
+        key in seen
+        or "\\" in name
+        or ":" in name
+        or any(part in ("", ".", "..") or part.endswith((" ", ".")) for part in name.split("/"))
+    ):
+        raise ValueError("Duplicate or ambiguous archive path.")
+    seen.add(key)
+
+
+def source_root(source: tarfile.TarFile) -> str:
+    seen: set[str] = set()
+    roots: set[str] = set()
+    for member in source.getmembers():
+        unique_path(member.name, seen)
+        roots.add(member.name.split("/", 1)[0])
+        if not (member.isfile() or member.isdir()):
+            raise ValueError("Unexpected source distribution member.")
+    if len(roots) != 1:
+        raise ValueError("Expected one regular source distribution tree.")
+    return roots.pop()
 
 
 def check(archive: Path, *, offline: bool) -> None:
     with tempfile.TemporaryDirectory(prefix="mcpbudget-sdist-") as directory:
         parent = Path(directory)
         with tarfile.open(archive, "r:gz") as source:
-            names = source.getnames()
-            roots = {name.split("/", 1)[0] for name in names}
-            if len(roots) != 1 or any(
-                not (member.isfile() or member.isdir()) for member in source.getmembers()
-            ):
-                raise ValueError("Expected one regular source distribution tree.")
+            name = source_root(source)
             source.extractall(parent, filter="data")
-        root = parent / roots.pop()
+        root = parent / name
         if not (root / "pyproject.toml").is_file() or not (root / "uv.lock").is_file():
             raise ValueError("Source distribution lacks pyproject.toml or uv.lock.")
 
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")
-        }
+        env = test_environment()
         env["UV_PROJECT_ENVIRONMENT"] = str(parent / "venv")
         env["UV_NO_PROGRESS"] = "1"
         uv = ["uv", "--offline"] if offline else ["uv"]
@@ -38,7 +64,7 @@ def check(archive: Path, *, offline: bool) -> None:
             env=env,
             check=True,
         )
-        for options in (["--collect-only", "-q"], ["-q"]):
+        for options in (["--collect-only", "-q"], ["-q", "--require-semantic"]):
             subprocess.run(
                 [*uv, "run", "--locked", "--no-sync", "pytest", *options],
                 cwd=root,

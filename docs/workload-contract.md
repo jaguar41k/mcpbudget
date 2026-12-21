@@ -87,7 +87,22 @@ After resolving each size, group primary and additional checks by effective
 extractor options. Disjoint paths or adapters remain independent. Reject
 incompatible counts before startup. For a required nonempty list also check
 shared field constraints, ordered positions and identifiers on the same
-column. No general satisfiability guarantee is implied.
+column. A full record must include every identifier field required by
+any check on the projection, including ID lists, uniqueness across pages
+and unordered exact records. An unordered list constrains the multiset
+of identifiers in another column without imposing its storage order.
+All complete lists on that projection must agree on entire rows, including
+the associations between identifiers and other values. Ordered lists agree
+by position. When an unordered full list exists, its required unique key
+can index every complete list without assigning positions to unordered rows.
+This preserves multiplicity. Repeated rows remain possible in ordered lists
+when no uniqueness rule applies. Partial lists retain listed-field semantics.
+A complete collection also supplies the rows for unordered partial checks
+on other keys. A full ordered list or a complete sequence of distinct IDs
+can fix their positions. The planner then checks the other constraints against
+that order. Without a determined order, only necessary conditions apply.
+No general satisfiability guarantee is implied. See the [finite reference
+model and an example of a partial cycle](semantic-validation.md).
 
 Tree projection now reserves its computed output names and fails on
 collisions rather than overwriting source fields. The effective names and
