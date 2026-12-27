@@ -18,6 +18,10 @@
   forced formatting and passed after stripping only SGR codes in the tests.
   The Linux 3.12 job runs the full suite twice, so the verification timeout
   now allows 60 minutes. The publishing step still has its original limit.
+* The first Windows matrix exposed a redirected legacy code page in workload
+  explanations and a demo owner check that assumed direct launches. The CLI
+  writes UTF-8 reports and the demo permits one verified Python launcher in
+  a Windows venv. Targeted tests cover these paths before the full matrix.
 * Release status depends on the exact commit CI matrix and publication workflow.
   Independent use in external projects is still being evaluated.
 

@@ -1,6 +1,7 @@
 """Regression controls for the fixed demo's exact direct-parent lifetime guard."""
 
 import os
+import sys
 from collections.abc import Callable
 from typing import Any, NoReturn
 
@@ -65,3 +66,32 @@ def test_posix_orphan_reparenting_is_not_a_live_expected_parent(
     monkeypatch.setattr("mcpbudget._demo_lifetime.time.sleep", sleeps.append)
     lifetime._wait_for_parent_exit(73)
     assert len(sleeps) == 2
+
+
+@pytest.mark.parametrize(
+    ("info", "ok"),
+    [
+        (None, False),
+        ((99, "python.exe"), False),
+        ((72, "other.exe"), False),
+        ((72, "PYTHON.EXE"), True),
+    ],
+)
+def test_windows_redirector_requires_one_verified_hop(
+    monkeypatch: pytest.MonkeyPatch, info: tuple[int, str] | None, ok: bool
+) -> None:
+    monkeypatch.setattr(sys, "prefix", "virtual-env")
+    monkeypatch.setattr(sys, "base_prefix", "python-base")
+    monkeypatch.setattr(sys, "executable", "python.exe")
+    seen: list[int] = []
+
+    def lookup(parent: int) -> tuple[int, str] | None:
+        seen.append(parent)
+        return info
+
+    monkeypatch.setattr(lifetime, "_windows_launcher", lookup)
+    assert lifetime._matches_launcher(72, 81) is ok
+    assert seen == [81]
+    monkeypatch.setattr(sys, "prefix", "python-base")
+    assert not lifetime._matches_launcher(72, 81)
+    assert seen == [81]

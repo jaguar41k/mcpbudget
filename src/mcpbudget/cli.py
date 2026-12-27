@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import sys
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -109,6 +110,16 @@ def _print_report(report: Report) -> None:
 
 
 ConfigPath = Annotated[Path, typer.Option("--config", "-c", help="Reviewed TOML configuration.")]
+
+
+def _utf8_report(text: str) -> None:
+    """Emit the same report bytes on pipes with legacy console code pages."""
+    from ._stability_output import _write
+
+    try:
+        _write(sys.stdout, (text + "\n").encode("utf-8"))
+    except (OSError, ValueError, TypeError):
+        raise InspectionError("write", "Could not write the complete report.") from None
 
 
 def _json(value: object) -> None:
@@ -434,7 +445,7 @@ def demo(as_json: JsonFlag = False) -> None:
         if as_json:
             _json(report)
         else:
-            typer.echo(_demo.render(report))
+            _utf8_report(_demo.render(report))
         if not report["passed"]:
             raise typer.Exit(1)
 
@@ -466,7 +477,7 @@ def workload_plan(
         if as_json:
             _json(report)
         elif explain:
-            typer.echo(
+            _utf8_report(
                 _transparency.render_explanation(_transparency.build_plan_explanation(plan, report))
             )
         else:
@@ -659,7 +670,7 @@ def workload_check(
         if as_json:
             _json(comparison)
         elif explain and view is not None:
-            typer.echo(_transparency.render_explanation(view))
+            _utf8_report(_transparency.render_explanation(view))
         else:
             typer.echo(suite.render_suite_comparison(comparison, checking=True))
         if not comparison["passed"]:

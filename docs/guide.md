@@ -116,6 +116,9 @@ uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --re
 
 ## 3. CLI reference
 
+Read redirected demo text and workload `--explain` reports as UTF-8, including
+on Windows with a legacy console code page.
+
 [Catalog stability](catalog-stability.md) uses the existing reviewed stdio configuration.
 
 Discovery and ordinary workload commands share a strict exit-code contract. The

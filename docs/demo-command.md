@@ -124,8 +124,11 @@ separate filtered environment. No proxy settings are included in output.
 Interrupted or incomplete executions return 2
 without a misleading success. No work/data files are written in the caller's
 current directory; the tokenizer's documented cache may be populated.
-A real positive parent PID is checked against the direct parent: PID 1 is
-valid for a direct launch inside a Linux PID namespace. A different parent
+The worker and server validate the expected owner before running. A Windows
+virtual environment may insert its Python launcher between the owner and
+interpreter. In that case the guard verifies the launcher name and its parent
+and waits on the original owner. On POSIX the owner must be the direct parent.
+PID 1 is valid for a direct launch inside a Linux PID namespace. A different parent
 (including reparenting to PID 1) still fails the lifetime guard. The worker
 and bundled server stop themselves when their expected parent disappears;
 no arbitrary numeric PID is signalled by that guard.

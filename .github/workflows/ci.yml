@@ -66,6 +66,9 @@ jobs:
       - run: uv sync --locked
       - name: Prepare tokenizer data
         run: uv run --locked python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"
+      - name: Check Windows venv demo and redirected reports before the full suite
+        if: runner.os == 'Windows'
+        run: uv run --locked pytest -q tests/integration/test_windows_reports.py tests/integration/test_demo_cli.py::test_demo_json_text_and_expected_failures
       - run: uv run --locked pytest -q --require-semantic
       - run: uv build --no-sources
       - name: Run shipped tests outside the checkout
