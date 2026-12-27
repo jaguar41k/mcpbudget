@@ -20,7 +20,8 @@ jobs:
   verify:
     name: Verify the selected tag and test exact distributions
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The full source suite runs again from the sdist on Linux 3.12.
+    timeout-minutes: 60
     permissions:
       contents: read
     env:

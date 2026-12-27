@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+from tests.cli_help import visible_help
+
 ROOT = Path(__file__).resolve().parents[2]
 PEER = ROOT / "tests" / "fixtures" / "phase5_regression_server.py"
 GATE_CONFIG = ROOT / "examples" / "workload-gate.toml"
@@ -187,7 +189,7 @@ def test_help_surface_exposes_explain_only_on_plan_and_check() -> None:
     for sub, should_have in (("plan", True), ("check", True), ("run", False), ("diff", False)):
         proc = _run_cli("workload", sub, "--help")
         assert proc.returncode == 0, (sub, proc.stdout, proc.stderr)
-        assert ("--explain" in proc.stdout) is should_have
+        assert ("--explain" in visible_help(proc.stdout)) is should_have
 
 
 @pytest.mark.parametrize("json_pos", ["top", "group", "leaf"])

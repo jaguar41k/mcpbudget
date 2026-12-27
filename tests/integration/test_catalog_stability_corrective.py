@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from mcpbudget._stability_report import json_bytes, load_report, render_markdown
+from tests.cli_help import visible_help
 from tests.integration.test_catalog_stability_cli import (
     CLI,
     ROOT,
@@ -288,7 +289,8 @@ def test_stability_help_is_readable_without_unicode_terminal(tmp_path: Path, enc
     assert result.returncode == 0 and not result.stderr
     # Rich can use an ASCII layout or a UTF-8 layout according to terminal support;
     # all stability option descriptions themselves are encoding-safe.
-    assert b"--runs" in result.stdout and b"--in-process" in result.stdout
+    help_text = visible_help(result.stdout.decode(encoding))
+    assert "--runs" in help_text and "--in-process" in help_text
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux /dev/full sink")

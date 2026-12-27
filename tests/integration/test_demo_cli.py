@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from mcpbudget import _demo
+from tests.cli_help import visible_help
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "tests/fixtures/demo_reference_server.py"
@@ -229,8 +230,9 @@ def test_demo_help_does_not_require_tokenizer(tmp_path: Path) -> None:
     invalid = tmp_path / "not a directory"
     invalid.write_text("blocked cache")
     result = call(tmp_path, "demo", "--help", env={"TIKTOKEN_CACHE_DIR": str(invalid)})
-    assert "demo" in result.stdout and "--json" in result.stdout
-    assert "--config" not in result.stdout and "--allow-calls" not in result.stdout
+    help_text = visible_help(result.stdout)
+    assert "demo" in help_text and "--json" in help_text
+    assert "--config" not in help_text and "--allow-calls" not in help_text
 
 
 class Reference:

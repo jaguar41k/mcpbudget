@@ -12,6 +12,12 @@
 * Per-trial byte bounds and joint JSON-path checks reject inconsistent evidence.
   These checks assume trusted input artifacts. A strict A/B pair requires a
   matching producer version. Ordinary Format 2 compatibility is unchanged.
+* On the integrated release branch both macOS suites passed 1,427 tests
+  with one Linux-only skip. The first Ubuntu CI run exposed terminal styling
+  inside help option names. All six affected assertions failed locally with
+  forced formatting and passed after stripping only SGR codes in the tests.
+  The Linux 3.12 job runs the full suite twice, so the verification timeout
+  now allows 60 minutes. The publishing step still has its original limit.
 * Release status depends on the exact commit CI matrix and publication workflow.
   Independent use in external projects is still being evaluated.
 
