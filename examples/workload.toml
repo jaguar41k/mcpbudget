@@ -1,4 +1,5 @@
-# Synthetic only. The benchmark command also requires --allow-calls.
+# Legacy bundled benchmark example. Requires --allow-calls.
+# For the Phase 5.3 candidate, try `mcpbudget demo` for the one-command self-check.
 version = 1
 fixture = "synthetic-search-v1"
 allow_tools = ["search"]

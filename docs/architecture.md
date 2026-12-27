@@ -48,3 +48,69 @@ size; the runtime materializes fresh models locally and repeats pages with a
 loop rather than storing millions of calls. Equivalent extraction projections
 share parsed records per response; they retain independent assertions.
 [Usage and operational limits](workload-planning.md).
+
+## M5 • Autonomous self-checking demonstration
+
+The `demo` command plans four fixed synthetic experiments with `listed_fields`,
+explicit ID/count/typed-value checks and zero permitted growth. The internal
+worker invokes only the bundled `list_items` SDK server, with two real stdio
+sessions (reference/current). It returns complete Format 2 measurements over
+a private, bounded protocol. The parent validates both against the same strict
+plan and calls the existing `compare_workloads` and transparency model, then
+checks the measured facts against an independent expectation table. No score,
+second assertion engine, substitute tokenizer or precomputed token counts.
+The built-in subprocesses use the installed Python, a safe import path, a
+private temporary directory and a restricted environment; a bounded worker
+deadline also covers tokenizer preparation. See [demo-command.md](demo-command.md)
+for public JSON, error classification and cache preparation. This does not
+change ordinary workload's `--allow-calls` or external-server trust boundaries.
+
+
+## M6 • Catalog stability
+
+`transports._open_client` and `_tool_pages` share the SDK session and original
+page traversal with ordinary discovery, which still sorts when measuring or
+snapshotting. `_stability_collect` receives SDK-visible page models before
+sorting, charges bounded canonical array work and retains complete observations
+only. The untrusted names and keyed field fingerprints stay in memory;
+`_stability_model` records series-local numeric tool IDs instead of values.
+
+`_stability_analysis` is a pure all-pairs ledger, incrementally evaluating
+completed processes after cleanup. For order, common-name inversions are
+identified in linear scans; membership and typed field changes are independent.
+Earlier confirmed facts survive later failures. Fresh-process and in-process
+pairs never mix, and incompatible protocol versions are not compared. The
+ledger distinguishes fully and partially compared page metadata, and marks
+interrupted counts as lower bounds. See [comparison semantics](catalog-stability.md).
+
+`_stability_report` constructs one strict typed observation, policy decision
+and exit, and validates cross-field counts, witness scope and output cohesion.
+`_stability` rejects path aliases before launch and rechecks before writing;
+JSON/Markdown each replace atomically, not as a multi-file transaction. The
+separate `scripts/stability_job_summary.py` uses first-run private paths and
+strict report/exit/render consistency, without altering the ordinary workload
+adapter. The SDK and resource trust boundaries remain as in SECURITY.md.
+
+## M7 • Verified A/B v1
+
+`_ab_plan` retains the ordinary compiler's already-read manifest provenance,
+requires a full-record contract for every projection, and binds two frozen
+plans to one typed logical identity. `_ab_profile` describes the existing
+measurement implementation through metadata only; no second estimator is
+introduced. `_ab_evidence` admits two complete Format 2 payloads via the
+same existing validators, their own plan and role, a closed profile, exact
+recorded accounting and pair binding. Corrective 01 adds a pinned ordinary-token
+byte ceiling and `_ab_bounds` common-prefix, disjoint-path lower bounds; these
+apply to every admitted trial without reading the vocabulary offline. Fresh
+output is serialized and consumed
+through the same controller used by replay. This verifies saved consistency,
+not the truth of a coherently fabricated observation.
+
+`_ab_decision` consumes the existing `compare_workloads` exact policy result
+and resolves the separate axes of correctness, within-side observed stability,
+row direction, current B policy and optional reduction goal. `_ab_render`
+renders the same typed result as safe text/Markdown and JSON. `_ab_cli` starts
+A then B only after both plans and outputs are validated, refuses incomplete
+pairs, and uses the existing atomic output boundary. No ordinary schema,
+assertion evaluator, budget arithmetic, dependencies or workflows changed.
+See [Verified A/B](verified-ab.md).

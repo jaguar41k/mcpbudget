@@ -3,11 +3,35 @@
 MCPBudget separates **discovery-only** commands from **explicitly opted-in tool execution**:
 
 * `inspect`, `snapshot`, `diff`, and `check` send discovery and session traffic only (or read local snapshot files offline). They never invoke a discovered MCP tool.
+* `stability` is stdio-only and sends discovery/session traffic and repeated `tools/list` requests with SDK response caching disabled. It never invokes a tool or loads a tokenizer. Each fresh observation executes the configured reviewed program; there is no server sandbox.
+* `demo` runs only the fixed bundled synthetic `list_items`
+  workload through the official SDK. It accepts no server command, URL, config,
+  fixture paths or data. The local worker uses a unique temporary working
+  directory, fixed Python module arguments and a filtered environment. No ordinary
+  workload or discovery authorization is changed. The worker has a bounded
+  preparation deadline, and the SDK handles local subprocess cancellation.
+  A warm tokenizer cache avoids the first-use public vocabulary download;
+  do not assume a cold cache works without network access.
 * `benchmark` invokes tools only when `--allow-calls` is explicitly passed, only against the bundled local `mcpbudget._search_server` fixture (`synthetic-search-v1`), and only for `search`.
 * `workload plan` never starts or contacts a server. It validates local configuration and manifests only; arguments are hidden unless explicitly requested with `--show-arguments --json`.
 * `workload run` and live `workload check` invoke tools only when `--allow-calls` is explicitly passed, only against the explicitly configured server, and only for tools listed in `workload.allowed_tools` after verifying catalog presence. `workload diff` and `workload check --current` are strictly offline and never launch a server.
 
 Discovery over stdio still executes the specified program, and Streamable HTTP still contacts the specified endpoint. An allowlist does **not** substitute for OS- or container-level isolation. MCPBudget does **not** safely execute arbitrary untrusted MCP servers without external isolation.
+
+* `workload ab plan` and `workload ab check` are
+  strictly offline, including no tokenizer vocabulary loading or looking up
+  server executables. `workload ab run --allow-calls` runs two explicitly
+  reviewed, synthetic, stdio workloads sequentially, with a pair cap of 10,000
+  calls including warmups. It is not a sandbox. Use the same external client
+  and server isolation described below. An incomplete side produces no new
+  successful decision. A complete incorrect reference still permits B to run.
+* Paired A/B evidence is **private**: two Format 2 documents, `canonical_arguments`,
+  fixed measurement profile and role/contract/content bindings. The binding is
+  not authentication. Each canonical side is at most 32 MiB and the whole file
+  at most 65 MiB. Public A/B reports omit labels, arguments, commands and raw
+  response values. Never store sensitive arguments or share private evidence in
+  public PR comments. Keep output paths stable and private; separately atomic
+  writes do not implement a multi-file transaction.
 
 ## Operational isolation requirements
 
@@ -29,6 +53,14 @@ Discovery over stdio still executes the specified program, and Streamable HTTP s
 * Subprocess cleanup in `mcp.client.stdio` runs inside a cancel-shielded scope (`SIGTERM` -> `SIGKILL` to the process tree on POSIX; Job Object termination on Windows) and can briefly outlast configured timeouts.
 * Tokenizer vocabulary downloads run outside MCP deadlines; prepopulate `TIKTOKEN_CACHE_DIR` for isolated CI runs.
 
+Catalog stability additionally limits post-decode canonical tool-array work to
+4 MiB per traversal, 128 MiB and 250,000 records across a series (including
+aborted traversals), and a monotonic total deadline that includes cleanup and
+comparison. This is not a bound on SDK pre-decode buffers, peak RSS, arbitrary
+metadata size or the server's own resource use. SDK shutdown may take time
+beyond a deadline; the command then reports incomplete evidence and does not
+start another process. Use OS isolation for both client and server.
+
 ## Untrusted server content, assertions, and privacy
 
 * The CLI discards child stderr (`os.devnull`) and suppresses SDK logging and warnings. Never execute or interpolate tool descriptions, schemas, or responses as instructions or shell commands.
@@ -38,6 +70,20 @@ Discovery over stdio still executes the specified program, and Streamable HTTP s
 * **Configured tool arguments in workload artifacts:** Workload JSON artifacts (`benchmark_version = 2`) persist configured `canonical_arguments` (effective tool call arguments) so offline checks can validate argument contract compatibility. Do **not** assume workload JSON artifacts are free of sensitive data simply because raw server responses are omitted; always use synthetic, non-sensitive workload arguments. Format 2 adds local trial equality groups and counts without exposing response digests.
 * **Artifact trust boundary:** `read_snapshot`, `read_workload_baseline`, and manifest loading cap reads at `32 MiB`, reject duplicate JSON keys, reject non-RFC 8259 constants (`NaN`, `Infinity`, `-Infinity`), and validate schema/consistency invariants (1:1 size-to-result rows, numeric timing bounds, consistent pass/error flags). Structural validation does **not** cryptographically authenticate externally supplied artifacts; treat artifacts from untrusted sources as untrusted data.
 * **Output collision & CSV export protection:** Output writers refuse to overwrite any input path (including resolved `fixture_manifest`, symlinks, and hard links) before writing anything, and CSV export validates finite nonnegative timing metrics while neutralizing spreadsheet formula prefixes (including leading-whitespace variants).
+
+Stability results contain only local numeric tool identities, standard field
+categories, counts and observation indices. No raw catalog, names, descriptions,
+instructions, cursors, command arguments, stderr, or digest of a sensitive
+value is written to a report or intermediate file. The temporary ID mapping
+and keyed canonical fingerprints stay in process memory. SDK-visible metadata
+may collapse wire distinctions; no claim is made about original wire bytes.
+
+The stability Job Summary adapter uses fresh private output paths and validates
+the JSON, actual exit and exact regenerated Markdown before appending. Use it
+only with reviewed code/configuration on an unprivileged runner with read-only
+repository permissions and no secrets. It does not publish an old report on
+exit 2. Validation establishes format consistency, not authenticity of an
+arbitrary executable or protection against a hostile concurrent filesystem.
 
 ## Supported versions
 

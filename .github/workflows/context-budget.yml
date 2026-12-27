@@ -54,10 +54,10 @@ jobs:
             --json > workload-report.json
       - name: Compare measured workload with the reviewed baseline
         run: |
-          uv run --locked --no-dev mcpbudget workload check -c examples/workload-gate.toml \
+          uv run --locked --no-dev python scripts/job_summary.py \
+            mcpbudget workload check -c examples/workload-gate.toml \
             --baseline examples/workload-gate-baseline.json --allow-calls \
-            --output workload-current.json --omit-timing \
-            --json > workload-gate-report.json
+            --output workload-current.json --omit-timing > workload-gate-report.json
       - name: Keep the workload reports even on regression failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -80,7 +80,9 @@ def _calls(pages: int, plan: suite.WorkloadExecutionPlan) -> dict[str, int]:
     }
 
 
-def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
+def compile_report(
+    path: Path, *, strict: bool, show_arguments: bool
+) -> tuple[dict[str, Any], suite.WorkloadExecutionPlan | None]:
     result: dict[str, Any] = {
         "kind": "workload_plan",
         "plan_version": 1,
@@ -107,7 +109,7 @@ def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
             issues=[asdict(issue)],
             error={"code": error.code, "message": error.message},
         )
-        return result
+        return result, None
 
     scopes = [_scope(plan, scenario, show_arguments) for scenario in plan.scenarios]
     pages = sum(scope["pages"] for scope in scopes)
@@ -138,7 +140,11 @@ def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
         scenarios=scopes,
         issues=[asdict(issue) for issue in plan.issues],
     )
-    return result
+    return result, plan
+
+
+def report(path: Path, *, strict: bool, show_arguments: bool) -> dict[str, Any]:
+    return compile_report(path, strict=strict, show_arguments=show_arguments)[0]
 
 
 def _check_label(role: str, name: str) -> str:

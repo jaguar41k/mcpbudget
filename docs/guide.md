@@ -1,6 +1,7 @@
 # MCPBudget User Guide & Reference
 
-This guide covers MCPBudget 0.2.0. Review [migration from 0.1.1](workload-migration.md)
+This guide covers MCPBudget 0.3.0. Review
+[migration from 0.1.1](workload-migration.md) and [the A/B profile boundary](verified-ab.md)
 before reusing measurements.
 
 ## 1. Installation
@@ -8,23 +9,17 @@ before reusing measurements.
 Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); installing it provides the **`mcpbudget`** CLI command and **`mcpbudget`** Python import namespace.
 
 ```sh
-python -m pip install mcpbudget-cli==0.2.0
+python -m pip install mcpbudget-cli==0.3.0
 mcpbudget --version
 ```
 
 The demo catalog baseline (171 estimated tokens) uses MCP SDK 2.3.0 from uv.lock.
 A different SDK may change the catalog. Reproduce the baseline with the locked dependencies.
 
-For an isolated invocation with uv, run
-
-```sh
-uvx --from mcpbudget-cli==0.2.0 mcpbudget --version
-```
-
 For reproducible lockfile installs from source (including the bundled `examples/` and `benchmarks/filesystem/` harness):
 
 ```sh
-# From the reviewed 0.2.0 source directory
+# From the v0.3.0 source directory
 uv sync --locked
 uv run --locked mcpbudget --version
 ```
@@ -40,9 +35,28 @@ python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_en
 
 ## 2. Quickstart
 
-### Standalone 60-second demo (no repository clone required)
+See [Verified A/B](verified-ab.md) for comparing two revisions against a shared contract.
 
-`mcpbudget-cli` bundles the local synthetic search server (`synthetic-search-v1`). In any empty directory:
+### Standalone one-command demo
+
+From any empty directory in the installed environment:
+
+```sh
+mcpbudget demo
+mcpbudget demo --json
+```
+
+There are four real checks on a fixed bundled MCP SDK server. The expected
+individual check codes are 0 (normal), 1 (budget growth), 1 (missing record),
+and 0 (safe reduction within the listed-field contract). Demo exit 0 means
+all four results matched the self-check, not that every check passed. Demo
+exit 1 means an unexpected result; exit 2 means invalid arguments or inability
+to produce trustworthy evidence. The first run may require the public
+`o200k_base` tokenizer vocabulary; prefetch as described above before going
+offline. See the [complete demo contract](demo-command.md).
+
+The older synthetic search prototype remains available and intentionally
+requires a separately reviewed TOML and `--allow-calls`:
 
 ```sh
 cat <<'EOF' > workload.toml
@@ -52,11 +66,11 @@ allow_tools = ["search"]
 limits = [10, 100]
 max_growth_tokens = 0
 EOF
-
 mcpbudget benchmark -c workload.toml --allow-calls
 ```
 
-Run individual revisions to check CI exit codes (`--revision baseline` exits `0`; `--revision inflated` fails budget with exit `1`; `--revision missing` fails correctness with exit `1`).
+Run individual benchmark revisions with `--revision baseline`, `inflated`,
+or `missing` for their actual check exit codes 0, 1, and 1 respectively.
 
 ### Audit your own MCP server (discovery-only)
 
@@ -102,7 +116,11 @@ uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --re
 
 ## 3. CLI reference
 
-All commands share a strict exit-code contract:
+[Catalog stability](catalog-stability.md) uses the existing reviewed stdio configuration.
+
+Discovery and ordinary workload commands share a strict exit-code contract. The
+standalone `demo` uses the same individual check codes but has its own
+self-check verdict as described above:
 * **`0`**: success, or all correctness assertions and configured budgets passed.
 * **`1`**: correctness failure or token budget policy violation.
 * **`2`**: CLI usage error, invalid configuration, incompatible baseline/snapshot, unsupported response format, timeout, response-size cap, or transport failure.
@@ -122,11 +140,16 @@ not flags. `--help` and `--version` remain human-readable.
 | `mcpbudget snapshot` | Discovery only | `-c PATH`, `-o PATH`, `--include-definitions` (file only, omitted from `--json` stdout), `--json` |
 | `mcpbudget diff` | Offline | `BASELINE CURRENT`, `--json` |
 | `mcpbudget check` | Live discovery or offline (`--current`) | `-c PATH`, `--baseline PATH`, `--current PATH`, `--json` |
+| `mcpbudget stability` | Repeated stdio discovery | `-c PATH`, `--profile`, `--fail-on`, `--json`, `--markdown PATH` |
+| `mcpbudget workload ab plan` | Offline paired planning | `--reference-config`, `--candidate-config`, `--json` |
+| `mcpbudget workload ab run` | Live paired workloads | Both configs, `--allow-calls`, `--save-evidence PATH`, `--markdown PATH`, `--json` |
+| `mcpbudget workload ab check` | Offline paired verification | Both configs, `--evidence PATH`, `--require-reduction`, `--markdown PATH`, `--json` |
+| `mcpbudget demo` | Fixed bundled synthetic workload | `--json`, `--help`; self-check 0/1/2 |
 | `mcpbudget benchmark` | Bundled local synthetic server | `-c PATH`, `--allow-calls` (required), `--revision baseline\|inflated\|missing`, `--csv PATH`, `--json` |
-| `mcpbudget workload plan` | Local config and manifests only; no MCP server | `-c PATH`, `--strict`, `--json`, `--show-arguments` (JSON only) |
+| `mcpbudget workload plan` | Local config and manifests only; no MCP server | `-c PATH`, `--strict`, `--explain` (text only), `--json`, `--show-arguments` (JSON only) |
 | `mcpbudget workload run` | Configured MCP server | `-c PATH`, `--allow-calls` (required), `-o PATH`, `--csv PATH`, `--omit-timing`, `--strict`, `--json` |
 | `mcpbudget workload diff` | Offline | `BASELINE CURRENT`, `--json` |
-| `mcpbudget workload check` | Live (`--allow-calls`) or offline (`--current`) | `-c PATH`, `--baseline PATH`, `--current PATH`, `--allow-calls`, `-o PATH`, `--csv PATH`, `--omit-timing`, `--strict`, `--json` |
+| `mcpbudget workload check` | Live (`--allow-calls`) or offline (`--current`) | `-c PATH`, `--baseline PATH`, `--current PATH`, `--allow-calls`, `-o PATH`, `--csv PATH`, `--omit-timing`, `--strict`, `--explain` (text only), `--markdown PATH`, `--json` |
 
 ## 4. TOML configuration
 

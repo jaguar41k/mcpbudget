@@ -74,6 +74,50 @@ _REQUIRED = {
     )
 }
 _REQUIRED.add("tests/integration/test_workload_plan_cli.py::test_generated_live_offline_budget")
+_REQUIRED.add("tests/unit/test_transparency_coherence.py::test_projection_coherence")
+_REQUIRED.add("tests/unit/test_phase521_scope.py::test_count_ranges")
+_REQUIRED.add("tests/unit/test_phase522_fields.py::test_field_composition")
+_REQUIRED.add("tests/unit/test_phase523_coverage.py::test_generated_composition")
+_REQUIRED.add("tests/unit/test_phase523_coverage.py::test_generated_anchored_composition")
+_REQUIRED.add("tests/unit/test_phase523_coverage.py::test_generated_invalid_contract")
+_REQUIRED.add("tests/unit/test_phase523_coverage.py::test_finite_catalog_matrix")
+_REQUIRED.add("tests/unit/test_demo.py::test_selfcheck_requires_all_four_and_exact_facts")
+_REQUIRED.add("tests/integration/test_demo_cli.py::test_demo_matches_independent_workload")
+_REQUIRED.add("tests/unit/test_catalog_stability.py::test_finite_all_pairs_and_policies")
+_REQUIRED.add("tests/unit/test_catalog_stability.py::test_field_presence_and_types_later_names")
+_REQUIRED.add(
+    "tests/integration/test_catalog_stability_cli.py::test_official_sdk_on_both_sides[swap-True]"
+)
+_REQUIRED.update(
+    {
+        "tests/unit/test_catalog_stability_coherence.py::test_generated_valid_lifecycle_and_charge_reports",
+        "tests/unit/test_catalog_stability_coherence.py::test_mandatory_sdk_definition_minimum",
+        "tests/unit/test_catalog_stability_coherence.py::test_uniform_membership_requires_exact_common_name_pair_capacity",
+        "tests/unit/test_catalog_stability_coherence.py::test_examples_cannot_cover_more_pairs_than_changed_pairs",
+        "tests/unit/test_catalog_stability_coherence.py::test_incomplete_report_record_capacity_cannot_be_fabricated",
+        "tests/unit/test_catalog_stability_coherence.py::test_timing_tolerates_only_small_accumulation_roundoff",
+        "tests/integration/test_catalog_stability_corrective.py::test_pre_observation_cancellation_is_not_tyler_abort",
+    }
+)
+_REQUIRED.update(
+    {
+        "tests/unit/test_verified_ab_plan.py::test_generated_typed_plan_invariants",
+        "tests/unit/test_verified_ab_bounds.py::test_generated_lower_bounds_are_conservative",
+        "tests/unit/test_verified_ab_corrective.py::test_IA02_constructed_sdk_joint_bounds_never_overcount",
+        "tests/unit/test_verified_ab_corrective.py::test_IA01_exact_multiple_and_one_byte_over",
+        "tests/unit/test_verified_ab_corrective.py::test_IA02_shared_prefix_empty_and_repeated_checks_live",
+        "tests/unit/test_verified_ab_corrective.py::test_IA03_mixed_four_row_markdown_table",
+        "tests/unit/test_verified_ab_bounds.py::test_rebound_impossible_observations[structured-records]",
+        "tests/unit/test_verified_ab_bounds.py::test_aggregate_can_hide_impossible_historical_per_call_limit[structured_json-structured-only-large]",
+        "tests/unit/test_verified_ab_bounds.py::test_disjoint_serialized_fields_cannot_fit_separately_only",
+        "tests/unit/test_verified_ab_bounds.py::test_unordered_page_membership_is_not_assumed",
+        "tests/unit/test_verified_ab_method.py::test_generated_numeric_oracle",
+        "tests/unit/test_verified_ab_evidence.py::test_E10_M10_S06_B13_policy_and_move_no_effect",
+        "tests/integration/test_verified_ab_cli.py::test_real_pair[C04-A-invalid]",
+        "tests/integration/test_verified_ab_cli.py::test_real_pair[C07-secondary]",
+        "tests/integration/test_verified_ab_cli.py::test_C05_both_incorrect_and_budget_preserved",
+    }
+)
 _passed: set[str] = set()
 
 

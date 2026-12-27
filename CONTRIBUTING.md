@@ -14,6 +14,7 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy
 uv run --locked pytest -q --require-semantic
+uv run --locked mcpbudget demo --json
 uv run --locked mcpbudget inspect -c examples/demo.toml --json
 uv run --locked mcpbudget check -c examples/demo.toml --baseline examples/baseline.json --json
 uv run --locked mcpbudget benchmark -c examples/workload.toml --allow-calls --revision baseline --json
@@ -27,6 +28,34 @@ package. The sdist check extracts a fresh tree, removes inherited Python
 import paths and uses a separate environment. Use a single newly built
 archive, not a directory with old distributions.
 
+### Shortest locked regression checks (Phase 5.0–5.2 baseline)
+
+To quickly verify that `v0.2.0` CLI interfaces, JSON/CSV contracts, fingerprints,
+structural vs. `exact_records` substitution controls, verification transparency
+(`--explain`), and live/offline parity stay intact before running the full
+`--require-semantic` matrix:
+
+```sh
+uv lock --check
+uv run --locked ruff check . && uv run --locked ruff format --check . && uv run --locked mypy
+uv run --locked pytest -q tests/unit/test_phase523_coverage.py tests/unit/test_phase522_fields.py tests/unit/test_phase521_scope.py tests/unit/test_phase52_markdown.py tests/unit/test_phase5_interface_baseline.py tests/unit/test_phase5_verification_transparency.py tests/integration/test_phase5_regression_baseline.py tests/integration/test_phase5_cli_snapshots.py tests/integration/test_phase5_explain_cli.py
+uv run --locked mcpbudget workload plan -c examples/workload-gate.toml --strict --json
+uv run --locked mcpbudget workload plan -c examples/workload-gate.toml --strict --explain
+uv run --locked mcpbudget workload check -c examples/workload-gate.toml --strict --allow-calls --baseline examples/workload-gate-baseline.json --json
+```
+
+Before reporting completion or preparing a release candidate, run the full check
+list above including `pytest -q --require-semantic`, `mypy -p scripts`,
+`mypy benchmarks/filesystem/generate_fixtures.py`, and `tests/unit/test_release_gate.py`.
+For the composed-coverage oracle, run
+`MCPBUDGET_EXTENDED=1 uv run --locked pytest -q tests/unit/test_phase523_coverage.py --hypothesis-show-statistics`.
+Run `tests/integration/test_phase523_live.py` for local SDK and offline replay controls.
+Phase 5.3 requires `tests/unit/test_demo.py` and `tests/integration/test_demo_cli.py`,
+including the independent ordinary-workload reference and actual empty-folder
+entry point. `scripts.release_smoke` also checks the demo in each separately
+installed distribution. Prefetch the public tokenizer data before offline tests;
+see [demo-command.md](docs/demo-command.md).
+
 If [Gitleaks](https://github.com/gitleaks/gitleaks) is installed locally, scan staged changes before committing:
 
 ```sh
@@ -37,10 +66,12 @@ gitleaks git --staged --redact --no-banner
 
 If you are looking for a focused first contribution:
 
-* **Onboarding UX:** Implement the proposed zero-config `mcpbudget demo` command ([docs/demo-command-proposal.md](docs/demo-command-proposal.md)) or a starter config generator (`mcpbudget init`).
+* **Onboarding UX:** The zero-config `mcpbudget demo` is implemented in the Phase
+  5.3 review candidate. Evaluate the documented experience after independent
+  acceptance; a starter config generator (`mcpbudget init`) is not part of this phase.
 * **Declarative response adapters:** Add well-tested, non-executable extraction adapters in `src/mcpbudget/assertions.py` for common structured or tabular MCP tool outputs.
 * **Reproducible real-world benchmarks:** Contribute an isolated, synthetic-fixture benchmark harness under `benchmarks/` following [benchmarks/filesystem/](benchmarks/filesystem/README.md) and the candidate criteria in [docs/real-world-validation.md](docs/real-world-validation.md).
-* **CI ergonomics:** Add a Markdown table / GitHub Actions job-summary output formatter for PR comments while keeping `--json` compact and machine-readable.
+* **CI ergonomics:** Test the [Job Summary recipe](docs/workload-planning.md#github-actions) with local, synthetic workloads and report hard-to-read comparisons.
 
 ## Contribution guidelines
 
@@ -112,6 +143,6 @@ and test those files without opening a GitHub run:
 ```sh
 out="$(mktemp -d)"
 uv build --no-sources --no-create-gitignore --out-dir "$out"
-uv run --locked python -m scripts.release_smoke "$out" --version 0.2.0
+uv run --locked python -m scripts.release_smoke "$out" --version 0.3.0
 uv run --locked python scripts/check_sdist.py "$out"/*.tar.gz
 ```

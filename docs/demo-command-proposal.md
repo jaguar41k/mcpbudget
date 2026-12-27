@@ -1,4 +1,9 @@
-# Implementation Proposal: `mcpbudget demo` (Next Release)
+# Historical Implementation Proposal: `mcpbudget demo`
+
+**Superseded by the Phase 5.3 candidate.** See [demo-command.md](demo-command.md)
+for the implemented four-experiment self-check, which uses generalized workload
+checks and has no `--revision` option. The older proposal below is retained for
+historical context, not as the current contract.
 
 Status: **Proposed for `v0.1.1` / `v0.2.0` (not yet implemented in `0.1.0`).**
 

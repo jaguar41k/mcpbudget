@@ -15,7 +15,7 @@ from typer._click.exceptions import (
     UsageError,
 )
 from typer._click.globals import get_current_context
-from typer.core import TyperGroup
+from typer.core import TyperCommand, TyperGroup
 
 _INHERITED_JSON = "mcpbudget_json"
 
@@ -83,6 +83,70 @@ def _safe_message(exc: UsageError) -> str:
     return "Unknown command or invalid arguments."
 
 
+class StabilityCommand(TyperCommand):
+    """Reject duplicate single-use options using the actual Typer parser grammar."""
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        if not ctx.resilient_parsing:
+            _, _, order = self.make_parser(ctx).parse_args(list(args))
+            seen: set[str] = set()
+            for parameter in order:
+                name = parameter.name
+                if name is None or name == "fail_on":
+                    continue
+                if name in seen:
+                    raise BadOptionUsage("", "A single-use stability option was repeated.", ctx=ctx)
+                seen.add(name)
+        return super().parse_args(ctx, args)
+
+
+class ABCommand(TyperCommand):
+    """Reject repeated single-use options using the actual leaf command grammar."""
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        if not ctx.resilient_parsing:
+            _, _, order = self.make_parser(ctx).parse_args(list(args))
+            seen: set[str] = set()
+            for parameter in order:
+                name = parameter.name
+                if name is None:
+                    continue
+                if name in seen:
+                    raise BadOptionUsage("", "A single-use A/B option was repeated.", ctx=ctx)
+                seen.add(name)
+        return super().parse_args(ctx, args)
+
+
+def _ab_requested(command: Command, args: list[str]) -> bool:
+    if not isinstance(command, TyperGroup):
+        return False
+    _, remainder = _parsed_options(command, args)
+    index = next(
+        (i for i, word in enumerate(remainder) if not word.startswith("-")), len(remainder)
+    )
+    if index == len(remainder):
+        return False
+    name = remainder[index]
+    child = command.commands.get(name)
+    if name == "ab" and isinstance(child, TyperGroup):
+        return True
+    if name == "workload" and child is not None:
+        return _ab_requested(child, remainder[index + 1 :])
+    return False
+
+
+def _stability_requested(command: Command, args: list[str]) -> bool:
+    # Only the new subcommand receives safe text usage messages. The older CLI
+    # retains its current text and JSON behavior verbatim.
+    _, remainder = _parsed_options(command, args)
+    child = next((name for name in remainder if not name.startswith("-")), None)
+    return (
+        isinstance(command, TyperGroup)
+        and child == "stability"
+        and isinstance(command.commands.get(child), StabilityCommand)
+    )
+
+
 class JsonUsageGroup(TyperGroup):
     def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
         if (
@@ -105,9 +169,11 @@ class JsonUsageGroup(TyperGroup):
         windows_expand_args: bool = True,
         **extra: Any,
     ) -> Any:
-        if not standalone_mode or not _json_requested(
-            self, list(sys.argv[1:] if args is None else args)
-        ):
+        raw = list(sys.argv[1:] if args is None else args)
+        requested = _json_requested(self, raw) if standalone_mode else False
+        stability = _stability_requested(self, raw) if standalone_mode else False
+        ab = _ab_requested(self, raw) if standalone_mode else False
+        if not standalone_mode or not (requested or stability or ab):
             return super().main(
                 args=args,
                 prog_name=prog_name,
@@ -127,11 +193,51 @@ class JsonUsageGroup(TyperGroup):
                 **extra,
             )
         except UsageError as exc:
-            typer.echo(
-                json.dumps(
-                    {"error": {"code": "usage", "message": _safe_message(exc)}},
-                    separators=(",", ":"),
+            if ab:
+                from ._ab_output import emit_error as emit_ab_error
+
+                emit_ab_error("usage", _safe_message(exc), requested)
+            elif stability:
+                from ._stability_output import emit_error
+
+                emit_error("usage", _safe_message(exc), requested)
+            elif requested:
+                typer.echo(
+                    json.dumps(
+                        {"error": {"code": "usage", "message": _safe_message(exc)}},
+                        separators=(",", ":"),
+                    )
                 )
-            )
+            else:
+                typer.echo(f"MCPBudget [usage] {_safe_message(exc)}", err=True)
             raise SystemExit(2) from None
+        except (OSError, SystemExit) as exc:
+            # Typer itself can handle EPIPE during help/dispatch by exiting 1.
+            # That is not a verified stability policy violation. Normal report
+            # exit 1 is returned (rather than raised) by non-standalone main.
+            if not (stability or ab) or (isinstance(exc, SystemExit) and exc.code in (0, None)):
+                raise
+            from ._stability_output import diagnostic
+
+            if ab:
+                diagnostic("MCPBudget [write] Verified A/B could not complete its output.")
+            else:
+                diagnostic(
+                    "MCPBudget [write] Catalog stability command could not complete its output."
+                )
+            raise SystemExit(2) from None
+        if ab and exit_code == 130:
+            from ._stability_output import diagnostic
+
+            diagnostic("MCPBudget [cancelled] Verified A/B was interrupted before command exit.")
+            raise SystemExit(2)
+        if stability and exit_code == 130:
+            # A cancellation during Typer parsing/dispatch, outside the normal
+            # observation/output handlers. Do not append possibly duplicate JSON.
+            from ._stability_output import diagnostic
+
+            diagnostic(
+                "MCPBudget [cancelled] Catalog stability was interrupted before command exit."
+            )
+            raise SystemExit(2)
         raise SystemExit(exit_code)

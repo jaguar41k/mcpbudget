@@ -15,9 +15,10 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from . import _plan_report, package_version, suite, workload
-from ._cli_usage import JsonUsageGroup, inherit_json, use_json
-from ._io import check_distinct_paths
+from . import _markdown, _plan_report, _transparency, package_version, suite, workload
+from ._ab_cli import ab_app
+from ._cli_usage import JsonUsageGroup, StabilityCommand, inherit_json, use_json
+from ._io import atomic_write_bytes, check_distinct_paths
 from .config import Config, load_config
 from .inspection import measure
 from .models import InspectionError, Report
@@ -37,10 +38,18 @@ workload_app = typer.Typer(
     help="Plan, run and compare generalized correctness-aware MCP response workloads.",
 )
 app.add_typer(workload_app, name="workload")
+workload_app.add_typer(ab_app, name="ab")
 
 JsonFlag = Annotated[bool, typer.Option("--json", help="Emit machine-readable JSON on stdout.")]
 StrictPlanFlag = Annotated[
     bool, typer.Option("--strict", help="Reject local plan warnings about reliability.")
+]
+ExplainFlag = Annotated[
+    bool,
+    typer.Option(
+        "--explain",
+        help="Explain checked, unchecked, and evidenced properties in text output (text only).",
+    ),
 ]
 
 
@@ -107,7 +116,7 @@ def _json(value: object) -> None:
 
 
 @contextmanager
-def _operation(as_json: bool) -> Iterator[None]:
+def _operation(as_json: bool, *, stability_output: bool = False) -> Iterator[None]:
     # SDK and HTTP diagnostics can contain URLs, server messages or invalid input.
     previous = logging.root.manager.disable
     try:
@@ -116,7 +125,11 @@ def _operation(as_json: bool) -> Iterator[None]:
             warnings.simplefilter("ignore")
             yield
     except InspectionError as exc:
-        if as_json:
+        if stability_output:
+            from ._stability_output import emit_error
+
+            emit_error(exc.code, exc.message, as_json)
+        elif as_json:
             _json({"error": {"code": exc.code, "message": exc.message}})
         else:
             typer.echo(f"MCPBudget [{exc.code}] {exc.message}", err=True)
@@ -152,6 +165,107 @@ def inspect(config: ConfigPath, as_json: JsonFlag = False) -> None:
             _json(asdict(report))
         else:
             _print_report(report)
+
+
+@app.command(cls=StabilityCommand)
+def stability(
+    config: ConfigPath,
+    profile: Annotated[
+        str,
+        typer.Option(
+            "--profile",
+            help="quick: 2x2; standard: 5x2; deep: 30x2 fresh processes x complete traversals.",
+        ),
+    ] = "standard",
+    runs: Annotated[
+        int | None, typer.Option("--runs", help="Override fresh processes (2-100).")
+    ] = None,
+    in_process: Annotated[
+        int | None,
+        typer.Option(
+            "--in-process",
+            help="Override complete traversals per process (1-10); pages can add more requests.",
+        ),
+    ] = None,
+    max_total_seconds: Annotated[
+        float,
+        typer.Option(
+            "--max-total-seconds",
+            help="Total monotonic deadline including cleanup/comparison (1-3600 s).",
+        ),
+    ] = 300.0,
+    fail_on: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--fail-on",
+            help=(
+                "Repeat for order, membership, description, input_schema, output_schema "
+                "or tool_metadata. Default: observe only."
+            ),
+        ),
+    ] = None,
+    assume_swap_probability: Annotated[
+        float | None,
+        typer.Option(
+            "--assume-swap-probability", help="Optional conditional two-order model, 0 < p < 1."
+        ),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Save versioned JSON atomically on exit 0 or 1."),
+    ] = None,
+    markdown: Annotated[
+        Path | None,
+        typer.Option("--markdown", help="Save matching Markdown atomically on exit 0 or 1."),
+    ] = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Observe catalog changes across fresh stdio processes and repeated complete lists.
+
+    For example, --profile quick plans four complete traversals, standard ten,
+    deep sixty. Each traversal may require multiple tools/list pages. No tool calls.
+    Exit 0: policy satisfied; 1: policy violated; 2: error or inconclusive evidence.
+    """
+    from . import _stability, _stability_output
+    from ._stability_model import Settings
+
+    as_json = use_json(as_json)
+    with _operation(as_json, stability_output=True):
+        try:
+            chosen = Settings.resolve(
+                profile, runs, in_process, max_total_seconds, fail_on or [], assume_swap_probability
+            )
+        except KeyboardInterrupt:
+            raise InspectionError(
+                "cancelled",
+                "Catalog stability was cancelled before observation. No report was replaced.",
+            ) from None
+        report, raw, text = _stability.run(config, chosen, output, markdown)
+
+        def output_context() -> str:
+            notes = []
+            if report.exit_code in (0, 1):
+                if output is not None:
+                    notes.append("JSON was already replaced.")
+                if markdown is not None:
+                    notes.append("Markdown was already replaced.")
+            elif output is not None or markdown is not None:
+                notes.append("No report was replaced for this inconclusive observation.")
+            return " ".join(notes)
+
+        try:
+            data = raw if as_json else text.encode("ascii", "backslashreplace")
+            if not _stability_output.emit_stdout(data, context=output_context()):
+                raise typer.Exit(2)
+        except KeyboardInterrupt:
+            # Cover cancellation between successful file writes and entry to
+            # the byte writer as well. A partial stdout may already exist.
+            _stability_output.diagnostic(
+                f"MCPBudget [cancelled] Catalog stability stdout was cancelled. {output_context()}"
+            )
+            raise typer.Exit(2) from None
+        if report.exit_code != 0:
+            raise typer.Exit(report.exit_code)
 
 
 @app.command()
@@ -309,6 +423,22 @@ def benchmark(
             raise typer.Exit(1)
 
 
+@app.command()
+def demo(as_json: JsonFlag = False) -> None:
+    """Run a self-checking demonstration on a bundled synthetic dataset."""
+    from . import _demo
+
+    as_json = use_json(as_json)
+    with _operation(as_json):
+        report = _demo.run()
+        if as_json:
+            _json(report)
+        else:
+            typer.echo(_demo.render(report))
+        if not report["passed"]:
+            raise typer.Exit(1)
+
+
 def _check_distinct_paths(target: Path, protected: list[Path], label: str) -> None:
     check_distinct_paths(target, protected, label)
 
@@ -320,16 +450,25 @@ def workload_plan(
     show_arguments: Annotated[
         bool, typer.Option("--show-arguments", help="Include configured tool arguments in JSON.")
     ] = False,
+    explain: ExplainFlag = False,
     as_json: JsonFlag = False,
 ) -> None:
     """Preview a workload without contacting its MCP server. Exit 0 accepted, 2 rejected."""
     as_json = use_json(as_json)
     with _operation(as_json):
+        if explain and as_json:
+            raise InspectionError("config", "--explain cannot be combined with --json.")
         if show_arguments and not as_json:
             raise InspectionError("config", "--show-arguments requires --json.")
-        report = _plan_report.report(config, strict=strict, show_arguments=show_arguments)
+        report, plan = _plan_report.compile_report(
+            config, strict=strict, show_arguments=show_arguments
+        )
         if as_json:
             _json(report)
+        elif explain:
+            typer.echo(
+                _transparency.render_explanation(_transparency.build_plan_explanation(plan, report))
+            )
         else:
             typer.echo(_plan_report.render(report))
         if not report["valid"]:
@@ -444,39 +583,42 @@ def workload_check(
         Path | None,
         typer.Option("--csv", help="Write the measured current run metrics as CSV atomically."),
     ] = None,
+    markdown: Annotated[
+        Path | None,
+        typer.Option("--markdown", help="Write the check decision as an atomic Markdown report."),
+    ] = None,
     omit_timing: Annotated[
         bool,
         typer.Option("--omit-timing", help="Omit volatile timing metadata when saving --output."),
     ] = False,
     strict: StrictPlanFlag = False,
+    explain: ExplainFlag = False,
     as_json: JsonFlag = False,
 ) -> None:
     """Enforce workload correctness and budgets against a baseline. Exit 0/1/2."""
     as_json = use_json(as_json)
     with _operation(as_json):
+        if explain and as_json:
+            raise InspectionError("config", "--explain cannot be combined with --json.")
         if current is None and not allow_calls:
             raise InspectionError(
                 "config",
                 "Live workload check requires --allow-calls, or pass --current for offline check.",
             )
-        protected = [config, baseline] + ([current] if current is not None else [])
-        if output is not None:
-            _check_distinct_paths(output, protected, "JSON")
-        if csv_output is not None:
-            _check_distinct_paths(
-                csv_output, protected + ([output] if output is not None else []), "CSV"
-            )
 
+        def check_outputs(inputs: list[Path]) -> None:
+            protected = [*inputs, baseline]
+            if current is not None:
+                protected.append(current)
+            for path, label in ((output, "JSON"), (csv_output, "CSV"), (markdown, "Markdown")):
+                if path is not None:
+                    _check_distinct_paths(path, protected, label)
+                    protected.append(path)
+
+        check_outputs([config])
         plan, paths = suite.prepare_workload(config)
         suite.require_valid_plan(plan, strict=strict)
-        protected = [*paths, baseline] + ([current] if current is not None else [])
-        if output is not None:
-            _check_distinct_paths(output, protected, "JSON")
-        if csv_output is not None:
-            _check_distinct_paths(
-                csv_output, protected + ([output] if output is not None else []), "CSV"
-            )
-
+        check_outputs(list(paths))
         before = suite.read_workload_baseline(baseline)
         suite.ensure_artifact_matches_plan(before, plan, label="baseline")
 
@@ -497,12 +639,27 @@ def workload_check(
             enforce_budgets=True,
             plan=plan,
         )
+        view = (
+            _transparency.build_check_explanation(plan, before, after, comparison)
+            if explain or markdown is not None
+            else None
+        )
+        report = _markdown.render(view) if markdown is not None and view is not None else None
         if output is not None and measured_payload is not None:
             suite.write_workload_baseline(output, measured_payload, omit_timing=omit_timing)
         if csv_output is not None and measured_payload is not None:
             suite.write_suite_csv(csv_output, measured_payload)
+        if markdown is not None and report is not None:
+            atomic_write_bytes(
+                markdown,
+                report.encode("utf-8"),
+                error_code="workload",
+                error_message="Cannot write Markdown report.",
+            )
         if as_json:
             _json(comparison)
+        elif explain and view is not None:
+            typer.echo(_transparency.render_explanation(view))
         else:
             typer.echo(suite.render_suite_comparison(comparison, checking=True))
         if not comparison["passed"]:

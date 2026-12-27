@@ -974,7 +974,11 @@ def build_workload_plan(
 
 def _read_suite_inputs(
     path: Path,
+    *,
+    require_regular: bool = False,
 ) -> tuple[WorkloadSuiteConfig, dict[str, Any] | None, str, tuple[Path, ...]]:
+    if require_regular and not path.is_file():
+        raise InspectionError("config", "Workload configuration must be a regular file.")
     try:
         config = WorkloadSuiteConfig.model_validate(read_toml_file(path))
     except InspectionError:
@@ -1011,6 +1015,8 @@ def _read_suite_inputs(
         ) from None
 
     paths = tuple(suite_input_paths(path, config))
+    if require_regular and len(paths) > 1 and not paths[1].is_file():
+        raise InspectionError("config", "Fixture manifest must be a regular file.")
     manifest, fingerprint = _load_manifest(paths[1] if len(paths) > 1 else None, config.workload)
     return config, manifest, fingerprint, paths
 
@@ -1031,10 +1037,20 @@ def load_suite_config(path: Path) -> tuple[WorkloadSuiteConfig, dict[str, Any] |
     return config, manifest, fingerprint
 
 
+def _prepare_workload_details(
+    path: Path,
+    *,
+    require_regular: bool = False,
+) -> tuple[WorkloadExecutionPlan, tuple[Path, ...], WorkloadSuiteConfig, dict[str, Any] | None]:
+    """Compile once, retaining already-read provenance for the stricter A/B boundary."""
+    config, manifest, fingerprint, paths = _read_suite_inputs(path, require_regular=require_regular)
+    return _compile_workload(config, manifest, fingerprint), paths, config, manifest
+
+
 def prepare_workload(path: Path) -> tuple[WorkloadExecutionPlan, tuple[Path, ...]]:
     """Read local inputs and compile once; return the input paths protected from writes."""
-    config, manifest, fingerprint, paths = _read_suite_inputs(path)
-    return _compile_workload(config, manifest, fingerprint), paths
+    plan, paths, _, _ = _prepare_workload_details(path)
+    return plan, paths
 
 
 def _measure_call_result(
@@ -1894,6 +1910,22 @@ class WorkloadBaseline(_Strict):
         return raw
 
 
+def _validate_workload_baseline_payload(data: Any) -> WorkloadBaseline:
+    """Apply the Format 2 reader's exact pre-model constants and invariants."""
+    if isinstance(data, dict):
+        for key, expected in (
+            ("benchmark_version", BENCHMARK_VERSION),
+            ("serialization", SERIALIZATION_ID),
+            ("measurement", MEASUREMENT_ID),
+        ):
+            if type(data.get(key)) is not type(expected) or data[key] != expected:
+                raise InspectionError(
+                    "incompatible",
+                    f"Unsupported {key}. Expected {expected}. Regenerate the baseline.",
+                )
+    return WorkloadBaseline.model_validate(data)
+
+
 def read_workload_baseline(path: Path) -> WorkloadBaseline:
     try:
         with path.open("rb") as stream:
@@ -1905,18 +1937,7 @@ def read_workload_baseline(path: Path) -> WorkloadBaseline:
             object_pairs_hook=_unique_json_pairs,
             parse_constant=_reject_json_constant,
         )
-        if isinstance(data, dict):
-            for key, expected in (
-                ("benchmark_version", BENCHMARK_VERSION),
-                ("serialization", SERIALIZATION_ID),
-                ("measurement", MEASUREMENT_ID),
-            ):
-                if type(data.get(key)) is not type(expected) or data[key] != expected:
-                    raise InspectionError(
-                        "incompatible",
-                        f"Unsupported {key}. Expected {expected}. Regenerate the baseline.",
-                    )
-        return WorkloadBaseline.model_validate(data)
+        return _validate_workload_baseline_payload(data)
     except InspectionError:
         raise
     except OSError:

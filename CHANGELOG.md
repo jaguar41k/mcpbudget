@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0 — Verified A/B and catalog stability
+
+* Compare two reviewed stdio workloads against a common full-record manifest
+  with `workload ab plan`, `run` and `check`. Save private paired evidence
+  for offline comparisons and export a Markdown report.
+* Detect missing or changed records even when the candidate uses fewer tokens.
+  The strict A/B profile includes the producer version. Regenerate both sides
+  after upgrading. Existing Format 2 baseline rules are unchanged.
+* Check catalog membership, order, definitions and metadata across fresh
+  processes and repeated discovery with `stability`. Choose blocking changes
+  explicitly with `--fail-on`.
+* Run four local self-checks with `mcpbudget demo`. Inspect workload coverage
+  with `--explain` and generate `workload check --markdown` summaries for CI.
+* Token estimates measure local SDK serialization. They exclude provider
+  billing and client-specific delivery to the model.
+
 ## 0.2.0 — Strict workload planning
 
 * Strict Workload Planning resolves arguments, manifest entries and shared

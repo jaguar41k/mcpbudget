@@ -17,10 +17,10 @@ GATE_BASELINE = ROOT / "examples/workload-gate-baseline.json"
 
 
 def _checks(cli: Path, version: str, scratch: Path, env: dict[str, str]) -> None:
-    def call(*args: str | Path, code: int = 0) -> str:
+    def call(*args: str | Path, code: int = 0, cwd: Path = ROOT) -> str:
         result = subprocess.run(
             [cli, *args],
-            cwd=ROOT,
+            cwd=cwd,
             env=env,
             encoding="utf-8",
             capture_output=True,
@@ -51,15 +51,58 @@ def _checks(cli: Path, version: str, scratch: Path, env: dict[str, str]) -> None
     if payload("workload", "check", code=2).get("error", {}).get("code") != "usage":
         raise GateError("Installed CLI did not use JSON for argument errors.")
 
+    demo_cwd = scratch / "empty demo with spaces"
+    demo_cwd.mkdir()
+    demo = json.loads(call("demo", "--json", cwd=demo_cwd))
+    if not isinstance(demo, dict) or demo.get("passed") is not True:
+        raise GateError("Installed demo did not complete its self-check.")
+    cases = demo.get("experiments", [])
+    if [row.get("case") for row in cases] != ["normal", "inflated", "missing", "reduced"]:
+        raise GateError("Installed demo did not exercise the four expected cases.")
+    for row, expected, reasons in zip(
+        cases, (0, 1, 1, 0), ([], ["budget"], ["correctness"], []), strict=True
+    ):
+        actual = row.get("observed") or {}
+        if (
+            row.get("matched") is not True
+            or row.get("expected", {}).get("exit_code") != expected
+            or actual.get("exit_code") != expected
+            or actual.get("failure_reasons") != reasons
+        ):
+            raise GateError("Installed demo reported the wrong case decision.")
+    text = " ".join(call("demo", cwd=demo_cwd).split())
+    if (
+        "Demo self-check: PASS" not in text
+        or "NOT a valid optimization" not in text
+        or "extra fields allowed" not in text
+        or any(demo_cwd.iterdir())
+    ):
+        raise GateError("Installed demo lost a boundary or wrote to the working directory.")
+    print("  standalone demo: text and JSON self-check PASS (expected 0, 1, 1, 0)", flush=True)
+
     current = scratch / "current.json"
+    live_md, offline_md = scratch / "live.md", scratch / "offline.md"
     baseline_bytes = GATE_BASELINE.read_bytes()
     compare = ("workload", "check", "--baseline", GATE_BASELINE)
     live = payload(
-        *compare, "-c", GATE_CONFIG, "--allow-calls", "--output", current, "--omit-timing"
+        *compare,
+        "-c",
+        GATE_CONFIG,
+        "--allow-calls",
+        "--output",
+        current,
+        "--omit-timing",
+        "--markdown",
+        live_md,
     )
-    offline = payload(*compare, "-c", GATE_CONFIG, "--current", current)
+    offline = payload(*compare, "-c", GATE_CONFIG, "--current", current, "--markdown", offline_md)
     if live.get("passed") is not True or live != offline:
         raise GateError("Installed CLI live and offline checks did not agree.")
+    if (
+        live_md.read_bytes() != offline_md.read_bytes()
+        or b"PASS (exit 0)" not in live_md.read_bytes()
+    ):
+        raise GateError("Installed CLI did not produce identical live and offline Markdown.")
     print("  gate normal: exit 0, live equals offline", flush=True)
 
     source = GATE_CONFIG.read_text(encoding="utf-8")
@@ -74,7 +117,11 @@ def _checks(cli: Path, version: str, scratch: Path, env: dict[str, str]) -> None
             ),
             encoding="utf-8",
         )
-        failed = payload(*compare, "-c", path, "--allow-calls", code=1)
+        negative = scratch / f"{mode}.md"
+        failed = payload(*compare, "-c", path, "--allow-calls", "--markdown", negative, code=1)
+        message = negative.read_text(encoding="utf-8")
+        if "FAIL (exit 1)" not in message or f"`{reason}`" not in message:
+            raise GateError("Installed CLI did not report the expected Markdown failure.")
         rows = [row for scenario in failed["scenarios"] for row in scenario["results"]]
         if failed.get("passed") is not False or [row["size"] for row in rows] != [2, 4]:
             raise GateError("Negative control did not cover both expected workload sizes.")
@@ -97,7 +144,10 @@ def _checks(cli: Path, version: str, scratch: Path, env: dict[str, str]) -> None
 
     incompatible = scratch / "incompatible.toml"
     incompatible.write_text(source.replace("sizes = [2, 4]", "sizes = [2, 5]"), encoding="utf-8")
-    report = payload(*compare, "-c", incompatible, "--allow-calls", code=2)
+    keep = live_md.read_bytes()
+    report = payload(*compare, "-c", incompatible, "--allow-calls", "--markdown", live_md, code=2)
+    if live_md.read_bytes() != keep:
+        raise GateError("Incompatible workload replaced the existing Markdown.")
     if report.get("error", {}).get("code") != "incompatible":
         raise GateError("Changed workload plan was not recognized as incompatible.")
     if GATE_BASELINE.read_bytes() != baseline_bytes:

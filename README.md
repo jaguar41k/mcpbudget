@@ -6,10 +6,29 @@ A server can return fewer tokens by losing a record. MCPBudget checks the expect
 
 ## Quickstart
 
+Install with Python 3.11 or newer and run four checks against the bundled
+local MCP server. The demo needs no repository, Git, Node.js or API key.
+
+```sh
+python -m pip install mcpbudget-cli==0.3.0
+mcpbudget demo
+mcpbudget demo --json
+```
+
+The four real local workload checks demonstrate unchanged data, oversized
+responses, record loss, and safe reduction **within the listed-field contract**.
+The individual check decisions should be 0, 1, 1, 0; the demo itself exits 0
+only when those decisions, reasons and measured facts match its self-check.
+The first use may download the tokenizer vocabulary. For offline use, prefetch
+`o200k_base` in the same environment with a persistent `TIKTOKEN_CACHE_DIR`.
+See [demo usage and JSON contract](docs/demo-command.md). Ordinary workload
+execution still requires explicit `--allow-calls`.
+
+### Repository examples
+
 Python 3.11+ and [uv](https://docs.astral.sh/uv/) are required for these steps.
-Install the CLI with `python -m pip install mcpbudget-cli==0.2.0`. For the
-reproducible examples below, start in the [v0.2.0 source tree](https://github.com/jaguar41k/mcpbudget/tree/v0.2.0) or extracted
-source distribution. Keep the examples beside the project. The installed
+Use the v0.3.0 source checkout or unpacked source distribution for the examples.
+Keep the examples beside the project. The installed
 command is `mcpbudget` and the distribution name is `mcpbudget-cli`.
 The first run may download dependencies and tokenizer data.
 
@@ -26,6 +45,33 @@ Other SDK versions can change the catalog and invalidate examples/baseline.json.
 Inspection starts the
 configured server and lists tools without calling them. Review server commands
 first, since a local command executes code.
+
+## Observe catalog stability
+
+Use the same reviewed stdio config:
+
+```sh
+mcpbudget stability -c examples/demo.toml --profile quick
+mcpbudget stability -c examples/demo.toml --profile standard --fail-on order --json
+```
+
+Observe repeated complete tool lists in fresh processes and inside a process.
+The default is observation only; `--fail-on` selects blocking dimensions.
+Exit 0 may include an observed change outside the policy, exit 1 means the
+selected policy was violated, and exit 2 means invalid or incomplete evidence.
+The command never calls tools or loads a tokenizer, but starts the reviewed
+server repeatedly. See [catalog stability](docs/catalog-stability.md) for
+profiles, metadata boundaries, limits and a read-only CI recipe.
+
+## Compare two verified revisions
+
+From the v0.3.0 source tree, use the [step-by-step example](docs/verified-ab.md#first-experiment).
+Generate the standalone synthetic paginated example and compare
+both revisions against one full-record manifest. `plan` and `check` are offline;
+`run --allow-calls` executes only the two reviewed workloads. A cheaper response
+with missing required values fails. An unchanged policy can be replayed from
+private paired evidence without touching either server. See [Verified A/B v1](docs/verified-ab.md)
+for commands, decision/outcome semantics, profile and security limits.
 
 ## Detect a regression
 
@@ -50,6 +96,11 @@ the fixture, assertions, extraction and sampling consistent between builds.
 [Planning guide](https://github.com/jaguar41k/mcpbudget/blob/main/docs/workload-planning.md)
 
 ## CI
+
+Add `--markdown summary.md` to a live or offline
+`workload check` to get a per-size report alongside JSON. A smaller response
+with missing records still fails. The [Job Summary recipe](docs/workload-planning.md#github-actions)
+shows the decision in GitHub Actions with read-only permissions.
 
 After installing the project in CI, run the same gate with the environment's
 Python on PATH. Preserve its exit status and save the JSON as a build artifact.

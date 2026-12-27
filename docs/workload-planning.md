@@ -148,3 +148,155 @@ Changing the effective basis of a check changes its fingerprint. Retake
 the baseline; old totals cannot prove a new per-page, normalization or
 full-field constraint. The [format 2 contract](workload-contract.md)
 describes the narrowly scoped optional evidence fields.
+
+## Verification transparency (`--explain`)
+
+Pass `--explain` to `mcpbudget workload plan` or `mcpbudget workload check` in
+text mode to inspect what each scenario, size, and projection checks, verifies,
+or leaves unchecked:
+
+~~~sh
+mcpbudget workload plan -c examples/workload-gate.toml --strict --explain
+mcpbudget workload check -c examples/workload-gate.toml --strict --baseline examples/workload-gate-baseline.json --current examples/workload-gate-baseline.json --explain
+~~~
+
+- **`workload plan --explain`** reports configuration intent only (`configured`
+  or `not_configured` per property and budget cap) without contacting the MCP
+  server. Local plan acceptance never emits `PASS` or `verified`.
+- **`workload check --explain`** uses the compiled plan, verified format-2
+  trial evidence on both sides, and the existing comparison verdict without
+  recomputing assertions or budgets. Each property reports `verified`,
+  `failed`, `not_configured`, or `insufficient_evidence` (for example after an
+  extraction error, on an empty `0`-record result where no field values were
+  observed, or when format-2 combines ordering with a record/ID failure).
+- A passing row can still have limited evidence. A projection needs at least
+  one verified assertion beyond extraction and no unresolved configured
+  properties to be `verified`. An observed failure takes precedence. An empty
+  value rule adds no evidence. Empty or indistinguishable templates cannot
+  demonstrate relative order.
+- A matched expected count of zero establishes the count. No record values
+  were observed in that trial. Secondary summaries count such results
+  separately from verified nonempty results. An extraction error is never
+  counted as an observation of an empty result.
+- On passing rows the same scope applies to reductions, unchanged token
+  estimates and growth. A response cap or per-result cap by itself puts no
+  limit on growth relative to the baseline.
+- Cost notes describe the verified scope of the primary and secondary checks.
+  A verified count alone cannot establish ID membership or other field values.
+  Expected IDs check identity separately from payload values. Their ordering
+  and distinguishable template positions are reported only when verified.
+  In listed-fields mode, an empty template leaves that position open.
+  For example, with `id_field = "code"`, `exact_records = [{code="A"}, {}]`
+  checks one ID. Adding `expected_values = {code="A"}` constrains the ID on
+  every row. Since the local ID condition is already implied by the constant,
+  it supplies no relative-order evidence. Neither rule checks a non-ID value.
+  A constant rule on another field alone leaves ID membership and other field
+  values unchecked. Constant rules apply only to observed records.
+- Ordered IDs are a sequence of normalized identifiers, not a full row-value
+  test. Repeated IDs (for example `A, B, A`) may permit swaps within equal-ID
+  positions. Distinct expected IDs or a sufficient certificate that the checked
+  position constraints are mutually exclusive can establish record order.
+  Otherwise, the report distinguishes a matched ID sequence from genuinely
+  local constrained positions; success of overlapping partial templates does
+  not prove which original row occupied a position. Equal effective constraints
+  after applying common constants and normalized IDs supply no order evidence.
+  Integer `1` and string `"1"` share an ID, but remain distinct typed record
+  fields; `"01"` and `"-0"` are strings without integer ID aliases.
+  In full mode the entire extracted row sequence is pinned; identical full
+  rows cannot be distinguished. A finite coverage certificate is conservative,
+  not a new satisfiability solver. Failure, empty or indeterminate observations
+  cannot establish a positive compound order claim.
+- Ordering here is the sequence of extracted records concatenated in planned
+  call order. `expected_page_counts` separately checks each page assignment;
+  `expected_total_ids` checks a multiset across pages and cannot impose order
+  by itself. A listed template or constant still leaves other fields outside
+  its check, even when every identifier is fixed. The same qualification is
+  visible before the Markdown details section.
+- Without a completeness constraint, the note shows the baseline and current
+  trial counts or ranges. It says “fewer records” only if every current count
+  is below every baseline count. Overlapping ranges stay descriptive. The
+  report cannot infer which records disappeared. None of these observations
+  introduces an implicit assertion or changes the exit code.
+- `--explain` is text-only: combining `--explain` with `--json` (including a
+  group-level `--json`) exits `2` with the standard JSON error envelope before
+  reading files, calling servers, or writing outputs.
+- Default output without `--explain`, plan JSON v1, workload format 2, CSV,
+  fingerprints, and exit codes (`0`/`1`/`2`) remain unchanged.
+- Reports omit commands, URLs, resolved tool arguments, manifest contents,
+  expected record values, private extractor path and assertion field names,
+  and response bodies, and never claim verified
+  optimization when correctness fails or the baseline is invalid.
+
+## PR summaries with Markdown
+
+In a checkout containing Phase 5.2, use `workload check --markdown PATH`.
+The file is available with the normal terminal view, `--json` or `--explain`.
+The two stdout modes remain mutually exclusive. This option belongs to
+`check` only. It never changes the reference, the comparison policy or the
+saved measurement format.
+
+```sh
+mcpbudget workload check -c examples/workload-gate.toml --strict \
+  --baseline examples/workload-gate-baseline.json --allow-calls \
+  --output current.json --omit-timing --csv current.csv \
+  --markdown live.md --json > decision.json
+mcpbudget workload check -c examples/workload-gate.toml --strict \
+  --baseline examples/workload-gate-baseline.json --current current.json \
+  --markdown replay.md --explain
+```
+
+Read each size separately. Returned records and response tokens are nearest-rank
+medians. Valid records use the minimum across trials. A missing useful-result
+cost is printed as `n/a`. Failure details stay visible, including the side,
+trial numbers and secondary check names. Scope and unchecked completeness stay visible
+when details are collapsed. Expand a passing row to map each secondary name
+to its checks and inspect the limits. A reduction with a missing record or an invalid baseline fails the
+check. Structural checks alone cannot prove field values. Measurements cover
+local serialization of the server result, with no claim about model delivery
+or billing.
+
+Use public scenario and secondary check names. Markdown omits configuration
+paths, arguments, raw bodies, expected values, revision strings and free-form
+error messages. Unknown diagnostic codes become `unknown`. Treat the JSON
+measurement saved by `--output` separately. It includes canonical arguments
+and may be sensitive.
+
+Exit 0 and 1 produce complete reports. On preparation, compatibility, execution
+or write errors the CLI exits 2. Use distinct files for all inputs and outputs,
+including the fixture manifest. An earlier Markdown survives errors before
+its atomic replacement. JSON and CSV are written first. Each replacement is
+atomic independently and a later error cannot roll back an earlier file.
+
+### GitHub Actions
+
+The [repository workflow](../.github/workflows/context-budget.yml) uses
+read-only contents access, checkout without persisted credentials and locked
+dependencies. After checkout, setup and tokenizer preparation, use this step
+with the repository's [helper](../scripts/job_summary.py).
+
+```yaml
+permissions:
+  contents: read
+```
+
+Add the following entry to the job’s steps.
+
+```yaml
+- name: Check the workload and write the job summary
+  run: |
+    uv run --locked --no-dev python scripts/job_summary.py \
+      mcpbudget workload check -c examples/workload-gate.toml \
+      --baseline examples/workload-gate-baseline.json --allow-calls \
+      --output workload-current.json --omit-timing > workload-gate-report.json
+```
+
+The helper adds `--json` and `--markdown`, uses a fresh temporary directory
+and forwards the CLI JSON to stdout. Only an exit of 0 or 1 with matching
+boolean `passed`, nonempty scenario results and a complete matching report
+can append to `GITHUB_STEP_SUMMARY`. The step returns the check status, so
+a regression remains visible and fails the job. Empty output even at exit 0,
+invalid JSON, missing or truncated Markdown, or a summary write failure
+fail the integration with exit 2. Other CLI errors skip the summary. Do not
+reuse a report from an earlier run. No PR comment credentials or automatic
+baseline updates are needed. Run only reviewed fixture commands in an
+unprivileged job without secrets.
