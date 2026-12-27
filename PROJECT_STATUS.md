@@ -22,7 +22,13 @@
   explanations and a demo owner check that assumed direct launches. The CLI
   writes UTF-8 reports and the demo permits one verified Python launcher in
   a Windows venv. Targeted tests cover these paths before the full matrix.
-* Release status depends on the exact commit CI matrix and publication workflow.
+* [0.3.0](https://github.com/jaguar41k/mcpbudget/releases/tag/v0.3.0)
+  shipped on [PyPI](https://pypi.org/project/mcpbudget-cli/0.3.0/).
+  The final macOS source and sdist runs each passed 1,434 tests with two
+  platform-specific skips. All 14 [tag CI jobs](https://github.com/jaguar41k/mcpbudget/actions/runs/52108542689) passed.
+* The [Filesystem 2.6.0 benchmark](README.md#filesystem-benchmark) covers
+  the released `--compact-tree` flag. Both synthetic trees passed the record
+  checks, and both missing-entry controls failed as expected.
   Independent use in external projects is still being evaluated.
 
 ## Development history

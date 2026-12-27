@@ -4,6 +4,18 @@ MCPBudget is an open-source regression testing framework for measuring MCP conte
 
 A server can return fewer tokens by losing a record. MCPBudget checks the expected records and the token budget together. Use it to catch larger tool definitions, unexpected response growth or missing data before merging a server change. Local fixtures require no model API key.
 
+## Real-world impact
+
+The official MCP Filesystem Server [shipped `--compact-tree` in 2.6.0](https://github.com/modelcontextprotocol/servers/pull/6003).
+After measuring the token cost of indentation in `directory_tree` with MCPBudget,
+we [proposed compact JSON](https://github.com/modelcontextprotocol/servers/issues/5970).
+Upstream maintainer cliffhall [implemented the opt-in flag](https://github.com/modelcontextprotocol/servers/pull/5995).
+
+On a synthetic tree with 1,000 entries, enabling the flag reduced estimated
+response tokens by **47.08%** (56,727 → 30,021). MCPBudget verified all 1,000
+entries against the expected records and rejected a smaller response that
+omitted one entry. [See how we measured it](#filesystem-benchmark).
+
 ## Quickstart
 
 Install with Python 3.11 or newer and run four checks against the bundled
@@ -115,25 +127,28 @@ Only a check grants a comparison verdict. A diff describes changes.
 The [Context Budget workflow](https://github.com/jaguar41k/mcpbudget/blob/main/.github/workflows/context-budget.yml)
 also exercises the catalog gate. Use synthetic arguments in stored reports.
 
-## Real-world impact
+## Filesystem benchmark
 
-MCPBudget identified the cost of indentation in `directory_tree` on the
-official Filesystem Server 2.4.3. We compared it with a **local experimental
-modification** on a deterministic flat fixture of 500 files using `o200k_base`.
+We compared the default output of [Filesystem 2.6.0 on npm](https://www.npmjs.com/package/@modelcontextprotocol/server-filesystem/v/2.6.0)
+with `--compact-tree` using [Verified A/B](docs/verified-ab.md).
+Each row shows one call to `directory_tree` per configuration on a synthetic tree.
 
-| Estimated tokens | Official 2.4.3 | Local experiment | Reduction |
-|---|---:|---:|---:|
-| Serialized SDK result | 27,027 | 14,026 | 48.10% |
-| Raw text | 11,002 | 6,003 | 45.44% |
+| Expected entries | Default tokens | Compact tokens | Reduction | Records matched |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 5,907 | 3,021 | 48.86% | 100/100 |
+| 1,000 | 56,727 | 30,021 | 47.08% | 1,000/1,000 |
 
-We proposed compact output in [issue #5970](https://github.com/modelcontextprotocol/servers/issues/5970).
-Upstream maintainer cliffhall implemented the opt-in `--compact-tree` flag in
-[PR #5995](https://github.com/modelcontextprotocol/servers/pull/5995), merged December 20, 2026.
-On December 21, [release PR #6003](https://github.com/modelcontextprotocol/servers/pull/6003)
-was open and [npm](https://www.npmjs.com/package/@modelcontextprotocol/server-filesystem)
-listed 2.5.0 as latest. Publication of the flag was still pending.
-The figures above predate that implementation. MCPBudget runs independently of the server.
-[Historical benchmark and methodology](https://github.com/jaguar41k/mcpbudget/blob/main/benchmarks/filesystem/README.md)
+We estimated tokens for the serialized SDK response using `o200k_base` and
+Python MCP SDK 2.3.0. We flattened the JSON in the text channel and checked
+each entry's name, type, path, parent and depth against a manifest. We did
+not independently verify the structured channel.
+
+As a control, we removed one entry from the 1,000-entry fixture. The compact
+response dropped to 29,987 tokens, but the check failed because the response
+contained only 999 of the 1,000 required entries.
+
+The [original benchmark](benchmarks/filesystem/README.md) used a local
+modification of Filesystem 2.4.3 and a different 500-file fixture.
 
 ## Measurement and limits
 
