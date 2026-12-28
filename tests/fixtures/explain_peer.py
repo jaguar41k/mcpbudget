@@ -311,8 +311,8 @@ def main() -> None:
     # surface serializer normalizes. The measured client is still the actual
     # official SDK over stdio; no alternate tokenizer or product path.
     if args.raw_legacy:
-        for line in sys.stdin:
-            message = json.loads(line)
+        for line in sys.stdin.buffer:
+            message = json.loads(line.decode("utf-8"))
             method = message.get("method")
             if "id" not in message:
                 continue
@@ -347,7 +347,8 @@ def main() -> None:
                 reply["result"] = wire
             else:
                 reply["error"] = {"code": -32601, "message": "unsupported fixture method"}
-            print(compact(reply), flush=True)
+            sys.stdout.buffer.write(compact(reply).encode("utf-8") + b"\n")
+            sys.stdout.buffer.flush()
         return
 
     server = Server[None](

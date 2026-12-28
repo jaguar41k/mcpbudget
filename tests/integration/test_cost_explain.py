@@ -9,6 +9,7 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,16 @@ def canonical(value: object) -> bytes:
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode()
+
+
+def _vocab_cache() -> str:
+    # The SDK filters the child environment, including TMPDIR on macOS.
+    # Pass the parent tokenizer's actual cache to the network-disabled oracle.
+    for name in ("TIKTOKEN_CACHE_DIR", "DATA_GYM_CACHE_DIR"):
+        if name in os.environ:
+            value = os.environ[name]
+            return str(Path(value).absolute()) if value else ""
+    return str(Path(tempfile.gettempdir()) / "data-gym-cache")
 
 
 def generate(
@@ -102,7 +113,7 @@ def generate(
                     "--padding",
                     pad,
                     "--vocab-cache",
-                    os.environ.get("TIKTOKEN_CACHE_DIR", ""),
+                    _vocab_cache(),
                     *(["--oracle"] if oracle else []),
                     *(["--raw-legacy"] if raw_legacy else []),
                 ],
@@ -148,6 +159,50 @@ def generate(
         write_config(root / (role + ".toml"), cfg)
 
 
+def test_peer_uses_parent_tokenizer_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TIKTOKEN_CACHE_DIR", raising=False)
+    monkeypatch.delenv("DATA_GYM_CACHE_DIR", raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    root = tmp_path / "peer"
+    generate(root)
+    for role in ("A", "B"):
+        args = tomllib.loads((root / f"{role}.toml").read_text(encoding="utf-8"))["server"]["args"]
+        assert args[args.index("--vocab-cache") + 1] == str(tmp_path / "data-gym-cache")
+    monkeypatch.setenv("DATA_GYM_CACHE_DIR", "fallback")
+    assert _vocab_cache() == str(Path.cwd() / "fallback")
+    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", "preferred")
+    assert _vocab_cache() == str(Path.cwd() / "preferred")
+
+
+def test_legacy_peer_writes_utf8_on_legacy_pipes(tmp_path: Path) -> None:
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"arguments": {"scenario": 1, "limit": 4, "page": 1}},
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(PEER),
+            "--variant",
+            "normal",
+            "--journal",
+            str(tmp_path / "calls.jsonl"),
+            "--raw-legacy",
+            "--pages",
+            "2",
+        ],
+        env=dict(os.environ, PYTHONIOENCODING="cp1252"),
+        input=canonical(request) + b"\n",
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    rows = json.loads(result.stdout.decode("utf-8"))["result"]["structuredContent"]["rows"]
+    assert rows[0]["nested"]["text"].startswith("é🙂")
+
+
 def cli(
     root: Path, *args: str, rc: int = 0, json_result: bool = True
 ) -> subprocess.CompletedProcess[bytes]:
@@ -179,7 +234,11 @@ def live(root: Path, *extra: str, rc: int = 0) -> dict[str, Any]:
 
 def journal(root: Path, role: str) -> list[dict[str, Any]]:
     path = root / (role + ".journal")
-    return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+    return (
+        [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+        if path.exists()
+        else []
+    )
 
 
 def expected_metric(metric: dict[str, Any] | None, primary: str, secondary: str | None) -> Any:
@@ -199,7 +258,7 @@ def oracle_check(root: Path, data: dict[str, Any]) -> None:
     metric_keys = ("utf8_bytes", "primary_tokens", "compare_tokens")
     all_peer: dict[str, dict[tuple[int, int, str, int, int], dict[str, Any]]] = {}
     peer_args: dict[str, dict[tuple[int, int], dict[str, Any]]] = {}
-    cfg = tomllib.loads((root / "A.toml").read_text())
+    cfg = tomllib.loads((root / "A.toml").read_text(encoding="utf-8"))
     assert f["repetitions"] == cfg["workload"]["repetitions"]
     assert f["warmups"] == cfg["workload"]["warmup_runs"]
     assert [(r["scenario"], r["size"], r["pages"]) for r in f["rows"]] == [
@@ -450,7 +509,7 @@ def test_existing_example_ordinary_outputs_unchanged(tmp_path: Path, negative: b
     assert report.stdout == matched.stdout
     assert d["report"]["original"]["outcome"] == ("invalid" if negative else "reduced")
     assert traces == [(root / (role + ".trace")).read_bytes() for role in ("A", "B")]
-    md = (root / "cost.md").read_text()
+    md = (root / "cost.md").read_text(encoding="utf-8")
     assert (
         md.splitlines()[0] == f"**Verified A/B: {'FAIL' if negative else 'PASS'}; "
         f"outcome {d['report']['original']['outcome']}; exit {rc}.**"
@@ -1020,7 +1079,7 @@ app()
     cli(root, "explain", "--input", "cost.json", "--pair", "pair.json", "--json", rc=2)
     # Same exact pair bytes but changed B policy must not silently match.
     changed = root / "changed-B.toml"
-    cfg = tomllib.loads((root / "B.toml").read_text())
+    cfg = tomllib.loads((root / "B.toml").read_text(encoding="utf-8"))
     cfg["budgets"] = {"max_growth_tokens": 0}
     write_config(changed, cfg)
     cli(
@@ -1082,7 +1141,7 @@ def test_preflight_has_no_mcp_effect(tmp_path: Path, kind: str) -> None:
     elif kind == "unknown":
         options = ["--compare-encoding", "unsupported-encoding"]
     elif kind == "contract":
-        cfg = tomllib.loads((root / "B.toml").read_text())
+        cfg = tomllib.loads((root / "B.toml").read_text(encoding="utf-8"))
         cfg["workload"]["repetitions"] += 1
         write_config(root / "B.toml", cfg)
     elif kind == "config":
@@ -1222,7 +1281,7 @@ def test_private_trace_and_closed_stdout(tmp_path: Path) -> None:
     assert not list(root.glob(".mcpbudget-cost-*"))
     previous = {n: (root / n).read_bytes() for n in ("cost.json", "pair.json", "ab.md")}
     previous_inodes = {n: (root / n).stat().st_ino for n in previous}
-    changed = tomllib.loads((root / "B.toml").read_text())
+    changed = tomllib.loads((root / "B.toml").read_text(encoding="utf-8"))
     server_args = changed["server"]["args"]
     server_args[server_args.index("--variant") + 1] = "padded"
     write_config(root / "B.toml", changed)
@@ -1301,7 +1360,7 @@ def test_exact_budget_boundary_and_measured_failure(tmp_path: Path) -> None:
         assert contract["candidate_policy_state"] == expected_state
     root = tmp_path / "smaller-over-cap"
     generate(root, "padded", "normal", pages=1, repeats=1, warmups=0, oracle=False)
-    b = tomllib.loads((root / "B.toml").read_text())
+    b = tomllib.loads((root / "B.toml").read_text(encoding="utf-8"))
     b["budgets"] = {"max_response_tokens": 1}
     write_config(root / "B.toml", b)
     data = live(root, rc=1)
@@ -1333,7 +1392,7 @@ def test_real_technical_failure_stops_before_b(tmp_path: Path, kind: str) -> Non
         max_response_bytes=100 if kind == "oversized" else 524288,
     )
     if kind == "timeout":
-        cfg = tomllib.loads((root / "A.toml").read_text())
+        cfg = tomllib.loads((root / "A.toml").read_text(encoding="utf-8"))
         cfg["workload"]["request_timeout_seconds"] = 0.1
         write_config(root / "A.toml", cfg)
     cli(root, *RUN, "--explain-out", "cost.json", "--save-evidence", "pair.json", rc=2)
@@ -1375,7 +1434,7 @@ app()
             timeout=100,
         )
         assert p.returncode == 0, (p.stdout, p.stderr)
-        assert log.read_text().splitlines() == expected
+        assert log.read_text(encoding="utf-8").splitlines() == expected
     assert len([e for e in journal(root, "A") if e["event"] == "call"]) == 3
     assert len([e for e in journal(root, "B") if e["event"] == "call"]) == 3
 
@@ -1480,7 +1539,7 @@ def test_real_sigint_preserves_outputs_and_terminates_peer(tmp_path: Path) -> No
 
     root = tmp_path / "sigint"
     generate(root, "slow", "normal", pages=1, repeats=1, warmups=0, oracle=False)
-    cfg = tomllib.loads((root / "A.toml").read_text())
+    cfg = tomllib.loads((root / "A.toml").read_text(encoding="utf-8"))
     pid_file = root / "peer.pid"
     cfg["server"]["args"].extend(["--pid-file", str(pid_file)])
     write_config(root / "A.toml", cfg)
@@ -1506,7 +1565,7 @@ def test_real_sigint_preserves_outputs_and_terminates_peer(tmp_path: Path) -> No
                 proc.kill()
                 pytest.fail("Synthetic peer did not begin its call.")
             time.sleep(0.02)
-        pid = int(pid_file.read_text())
+        pid = int(pid_file.read_text(encoding="utf-8"))
         proc.send_signal(signal.SIGINT)
         out, err = proc.communicate(timeout=30)
         assert proc.returncode == 2 and b"Traceback" not in err
@@ -1687,8 +1746,8 @@ def test_corrective_policy_axes_effective_scenario_overrides(
 ) -> None:
     root = tmp_path / "policy"
     generate(root, "normal", "padded", pages=1, repeats=1, warmups=0, scenarios=2, oracle=False)
-    a = tomllib.loads((root / "A.toml").read_text())
-    b = tomllib.loads((root / "B.toml").read_text())
+    a = tomllib.loads((root / "A.toml").read_text(encoding="utf-8"))
+    b = tomllib.loads((root / "B.toml").read_text(encoding="utf-8"))
     # Historical A budget is not the current B policy.
     a["budgets"] = {"max_response_tokens": 1}
     if mode == "one_scenario":
@@ -1773,7 +1832,7 @@ def test_corrective_real_sdk_negative_and_positive_channel_controls(
         }
         (root / "manifest.json").write_bytes(canonical(manifest))
         for role in "AB":
-            cfg = tomllib.loads((root / (role + ".toml")).read_text())
+            cfg = tomllib.loads((root / (role + ".toml")).read_text(encoding="utf-8"))
             check = cfg["scenarios"][0]["checks"][0]
             check["extract"] = (
                 {"adapter": "text_lines", "ignore_blank": False, "line_whitespace": "preserve"}

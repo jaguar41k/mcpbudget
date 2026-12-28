@@ -10,6 +10,12 @@
   reviewed source passed 1,646 tests with two platform skips before the
   version bump. Focused installed-package checks passed on MCP SDK 2.3.0
   and 2.4.1. The schema-specific 2.3.0 test skips on 2.4.1.
+* The first versioned CI run exposed a macOS cache mismatch in the
+  network-disabled test peer. It now receives the parent tokenizer cache
+  explicitly, including the default under the parent's temporary directory.
+  All three local reproductions passed after the fix. The legacy fixture
+  also uses UTF-8 bytes for stdio under redirected Windows code pages.
+  No product or permission changes were needed for these test fixes.
 * The dependency lock changes only the project version. Regenerate strict
   A/B evidence after upgrading. Existing Format 2 compatibility rules apply.
   Release approval requires the versioned commit's platform and packaging checks.
