@@ -67,6 +67,10 @@ before committing to a client delivery interface or changing the release plan.
 
 ### 0.4.0 — explain measured differences
 
+A local review candidate now evaluates optional TextContent fragmentation and
+one or two tokenizers on the same observed A/B response; see
+[Explain cost](docs/explain-cost.md). Independent acceptance and release are
+separate. Evaluate further diagnostics only from comparable observations.
 Evaluate text_json_blocks, TextContent fragmentation and multiple tokenizers
 on the same observed response. Report overlapping views separately. Distinguish
 catalog estimates from response measurements. Only add resources/read or

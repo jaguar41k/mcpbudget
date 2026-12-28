@@ -114,3 +114,26 @@ A then B only after both plans and outputs are validated, refuses incomplete
 pairs, and uses the existing atomic output boundary. No ordinary schema,
 assertion evaluator, budget arithmetic, dependencies or workflows changed.
 See [Verified A/B](verified-ab.md).
+
+
+## M8 · Optional measured cost diagnostics (local review candidate)
+
+An explicit, single-use `WorkloadObserver` is threaded through the actual
+A/B execution path rather than stored in a global or a ContextVar. The
+engine exposes ephemeral SDK-derived strings and the already counted primary
+metrics, retaining the raw serialization before top-level metadata removal.
+Catalog and arguments reuse the same observed strings. When the observer is
+absent, no additional serialization, tokenization, dictionary or RPC occurs.
+A separately requested encoding is loaded once for the pair. Begin/reserve/
+complete callbacks and immutable coordinates enforce exact call coverage;
+each side is verified against the original complete evidence before the next
+side starts. Failed/aborted instances cannot be reused.
+
+`_cost_model` is a closed numeric trace and receipt validator;
+`_cost_report` recomputes each trial sum, independent median, comparison
+direction, original A/B outcome and bounded page details. The original A/B
+budget/decision helpers are reused. `_cost_io` validates a saved numeric
+trace and derives the same report without dictionary or server access. The
+optional pair matching path uses the ordinary validator without saving its
+private fields. Per-file atomic staging and best-effort rollback are limited
+to the explicit diagnostic path. See [Explain cost](explain-cost.md).

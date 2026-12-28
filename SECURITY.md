@@ -116,3 +116,24 @@ This can reject distinct names on case-sensitive volumes. Filesystem-specific
 aliases beyond these checks and concurrent path changes can escape detection.
 Use a private, stable output directory. Each replacement is atomic individually.
 A later I/O failure cannot roll back an earlier successful replacement.
+
+
+### Optional measured-cost Explain
+
+Only `workload ab run --allow-calls --explain-out` enables additional
+SDK-visible numeric measurements. The paired evidence and discovery
+authorization do not change. The optional comparison encoding does not call
+a tool twice. The diagnostic trace has stricter bounded calls, post-decode
+raw bytes, block counts and file sizes; the SDK pre-decode limitation above
+still applies. It contains no raw response/digest, argument values, tool or
+field names, URLs or SDK error strings; even numeric evidence is private by
+default. Standalone replay loads no vocabulary or server process and
+validates consistency, not authenticity. A supplied pair plus trusted
+configs can be matched on anonymous coordinates/metrics/receipts.
+
+Diagnostic output staging protects all reviewed input paths and rejects
+final output symlinks. Each file replaces atomically; ordinary detected
+failures and failed stdout trigger best-effort rollback of this attempt,
+not a multi-file transaction or guarantee under concurrent modification,
+fatal interruption, power loss or rollback failure. Keep private directories
+stable and check the actual exit status. See [cost diagnostics](docs/explain-cost.md).

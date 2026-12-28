@@ -46,12 +46,20 @@ from pydantic import (
 )
 
 from . import package_version
+from ._cost_observation import (
+    CallCapture,
+    CallCoordinate,
+    StructuredState,
+    TextCapture,
+    WorkloadObserver,
+)
 from ._io import atomic_write_bytes
 from .assertions import (
     AssertionSpec,
     ExtractConfig,
     PageCounts,
     _validate_json_value,
+    _values_equal,
     check_text_structured_json_equivalence,
     compose_assertions,
     evaluate_assertions,
@@ -1070,27 +1078,85 @@ def _measure_call_result_with_digest(
     max_response_bytes: int,
     tokenizer: Tokenizer,
     extract: ExtractConfig,
+    *,
+    observation: tuple[WorkloadObserver, CallCoordinate] | None = None,
 ) -> tuple[dict[str, int], list[dict[str, Any]], list[str], str]:
     if result.is_error or result.result_type != "complete":
         raise InspectionError("workload", "Tool call did not return a successful complete result.")
     _validate_json_value(result.structured_content)
     payload = result.model_dump(mode="json", by_alias=True, exclude_unset=True)
-    raw_bytes = len(canonical_json(payload).encode("utf-8"))
+    # Retain exactly the pre-removal string only for the optional observer.
+    # No extra SDK dump/serialization in either path.
+    raw_serialized = canonical_json(payload)
+    raw_bytes = len(raw_serialized.encode("utf-8"))
+    if observation is None:
+        raw_serialized = ""
     if raw_bytes > max_response_bytes:
         raise InspectionError("response_limit", "Tool response exceeded max_response_bytes.")
+    if observation is not None:
+        # The optional observer must agree with the SDK's actual serialized
+        # content array as well as the SDK objects used by the legacy engine.
+        # Default `type` may be absent from exclude_unset dumps. Non-text
+        # entries may have an extra text field; the SDK discriminator, not
+        # that field's mere presence, determines which text view is measured.
+        from ._cost_model import sdk_content_required_keys
+
+        # A structured value separately measured from the SDK object must
+        # also be the value serialized in the response. Absence and explicit
+        # null are distinguished from the actual dump; both map to a None SDK
+        # value. Use the existing typed JSON equality (including -0.0), not
+        # another serialization or tokenizer pass. A large unrelated field
+        # could otherwise mask an omitted or substituted structured member.
+        if not _values_equal(payload.get("structuredContent"), result.structured_content):
+            raise InspectionError("ab_explain", "SDK structured observation is inconsistent.")
+        dumped_blocks = payload.get("content")
+        if not isinstance(dumped_blocks, list) or len(dumped_blocks) != len(result.content):
+            raise InspectionError("ab_explain", "SDK content observation is inconsistent.")
+        for original_block, dumped_block in zip(result.content, dumped_blocks, strict=True):
+            if (
+                not isinstance(dumped_block, dict)
+                or not sdk_content_required_keys(type(original_block)).issubset(dumped_block)
+                or ("type" in dumped_block and dumped_block["type"] != original_block.type)
+                or (
+                    original_block.type == "text"
+                    and dumped_block.get("text") != original_block.text
+                )
+            ):
+                raise InspectionError("ab_explain", "SDK content observation is inconsistent.")
+        observation[0].reserve(observation[1], raw_bytes, len(result.content))
+    top_meta = "_meta" in payload if observation is not None else False
     payload.pop("_meta", None)
-    serialized = canonical_json(payload)
+    serialized = (
+        raw_serialized if observation is not None and not top_meta else canonical_json(payload)
+    )
     serialized_bytes = serialized.encode("utf-8")
     response_digest = hashlib.sha256(serialized_bytes).hexdigest()
     structured_bytes = 0
     structured_tokens = 0
+    structured_json = None
     if result.structured_content is not None:
         structured_json = canonical_json(result.structured_content)
         structured_bytes = len(structured_json.encode("utf-8"))
         structured_tokens = tokenizer.count(structured_json)
-    text_tokens = sum(
-        tokenizer.count(block.text) for block in result.content if block.type == "text"
-    )
+    if observation is None:
+        text_tokens = sum(
+            tokenizer.count(block.text) for block in result.content if block.type == "text"
+        )
+    else:
+        captured_text: list[TextCapture] = []
+        for index, block in enumerate(result.content, 1):
+            if block.type == "text":
+                tokens = tokenizer.count(block.text)
+                captured = TextCapture(index, block.text, tokens)
+                if (captured.index, captured.text, captured.primary_tokens) != (
+                    index,
+                    block.text,
+                    tokens,
+                ):
+                    raise InspectionError("ab_explain", "SDK text observation is inconsistent.")
+                captured_text.append(captured)
+        text_capture = tuple(captured_text)
+        text_tokens = sum(block.primary_tokens for block in text_capture)
     metrics = {
         "response_bytes": len(serialized_bytes),
         "response_tokens": tokenizer.count(serialized),
@@ -1098,6 +1164,44 @@ def _measure_call_result_with_digest(
         "structured_tokens": structured_tokens,
         "text_tokens": text_tokens,
     }
+    if observation is not None:
+        observer, coordinate = observation
+        structured_state: StructuredState = (
+            "value"
+            if structured_json is not None
+            else "null"
+            if "structuredContent" in payload
+            else "absent"
+        )
+        capture = CallCapture(
+            raw_serialized=raw_serialized,
+            measured_serialized=serialized,
+            structured_serialized=structured_json,
+            structured_state=structured_state,
+            top_meta=top_meta,
+            content_present="content" in payload,
+            content_count=len(result.content),
+            text=text_capture,
+            response_tokens=metrics["response_tokens"],
+            structured_tokens=structured_tokens,
+        )
+        # The handoff itself is a mapping boundary. Check it while the SDK
+        # values and canonical strings still exist; do not retain them beyond
+        # this synchronous callback or measure them twice.
+        if (
+            capture.raw_serialized != raw_serialized
+            or capture.measured_serialized != serialized
+            or capture.structured_serialized != structured_json
+            or capture.structured_state != structured_state
+            or capture.top_meta != top_meta
+            or capture.content_present != ("content" in payload)
+            or capture.content_count != len(result.content)
+            or capture.text != text_capture
+            or capture.response_tokens != metrics["response_tokens"]
+            or capture.structured_tokens != structured_tokens
+        ):
+            raise InspectionError("ab_explain", "SDK call observation is inconsistent.")
+        observer.complete(coordinate, capture, tokenizer)
     records, extract_errors = extract_records(result, extract)
     return metrics, records, extract_errors, response_digest
 
@@ -1154,16 +1258,17 @@ def _check_execution_deadline(deadline: float) -> None:
 async def _run_suite_async(
     plan: WorkloadExecutionPlan,
     tokenizer: Tokenizer,
+    observer: WorkloadObserver | None = None,
 ) -> dict[str, Any]:
     duration = plan.max_total_duration_seconds
     if duration is None:
-        return await _run_with_connection(plan, tokenizer, math.inf)
+        return await _run_with_connection(plan, tokenizer, math.inf, observer)
 
     # Cover startup, discovery, measured and warmup requests, processing and cleanup.
     # SDK cleanup may be cancel-shielded, so the final check also covers slow exit.
     deadline = anyio.current_time() + duration
     with CancelScope(deadline=deadline) as scope:
-        result = await _run_with_connection(plan, tokenizer, deadline)
+        result = await _run_with_connection(plan, tokenizer, deadline, observer)
         _check_execution_deadline(deadline)
     if scope.cancelled_caught:
         raise InspectionError(
@@ -1173,7 +1278,10 @@ async def _run_suite_async(
 
 
 async def _run_with_connection(
-    plan: WorkloadExecutionPlan, tokenizer: Tokenizer, deadline: float
+    plan: WorkloadExecutionPlan,
+    tokenizer: Tokenizer,
+    deadline: float,
+    observer: WorkloadObserver | None = None,
 ) -> dict[str, Any]:
     server = plan.connection.thaw()
     _check_execution_deadline(deadline)
@@ -1198,7 +1306,7 @@ async def _run_with_connection(
                 # Startup completed; individual discovery and call deadlines govern from here.
                 startup_scope.deadline = math.inf
                 return await _run_connected_suite(
-                    client, startup_ms, server, plan, tokenizer, deadline
+                    client, startup_ms, server, plan, tokenizer, deadline, observer
                 )
     if startup_scope.cancelled_caught:
         raise InspectionError("timeout", "MCP server startup exceeded timeout_seconds.")
@@ -1300,6 +1408,7 @@ async def _run_connected_suite(
     plan: WorkloadExecutionPlan,
     tokenizer: Tokenizer,
     deadline: float,
+    observer: WorkloadObserver | None = None,
 ) -> dict[str, Any]:
     _check_execution_deadline(deadline)
     t_disc = time.perf_counter_ns()
@@ -1329,19 +1438,23 @@ async def _run_connected_suite(
             "sha256": hashlib.sha256(defn_json.encode("utf-8")).hexdigest(),
         }
 
+    catalog_tokens = tokenizer.count(catalog_json)
     catalog_summary = {
         "tool_count": len(ordered_tools),
-        "total_schema_tokens": tokenizer.count(catalog_json),
+        "total_schema_tokens": catalog_tokens,
         "total_schema_bytes": len(catalog_json.encode("utf-8")),
         "catalog_sha256": hashlib.sha256(catalog_json.encode("utf-8")).hexdigest(),
         "allowed_tool_definitions": allowed_defs,
     }
 
+    if observer is not None:
+        observer.catalog(catalog_json, catalog_tokens, len(ordered_tools))
+
     scenario_reports: list[dict[str, Any]] = []
     timing_scenarios: dict[str, dict[str, Any]] = {}
     all_passed = True
 
-    for sc_plan in plan.scenarios:
+    for scenario_index, sc_plan in enumerate(plan.scenarios, 1):
         effective_budget = plan.default_budget.merged_with(sc_plan.budgets)
         extraction = sc_plan.extract
         extraction_key = _projection_key(extraction)
@@ -1351,6 +1464,10 @@ async def _run_connected_suite(
 
         for sz_plan in sc_plan.size_plans:
             arg_tokens = tokenizer.count(sz_plan.canonical_arguments)
+            if observer is not None:
+                observer.arguments(
+                    scenario_index, sz_plan.size, sz_plan.canonical_arguments, arg_tokens
+                )
             calls = sz_plan.materialize_calls()
             primary = sz_plan.assertions
             secondary = tuple(
@@ -1360,24 +1477,35 @@ async def _run_connected_suite(
             )
 
             # Unmeasured warmup runs still enforce timeout and response byte bounds.
-            for _ in range(plan.warmup_runs):
-                for call_args in calls:
+            for trial_index in range(1, plan.warmup_runs + 1):
+                for page_index, call_args in enumerate(calls, 1):
                     _check_execution_deadline(deadline)
+                    if observer is not None:
+                        coordinate = CallCoordinate(
+                            scenario_index, sz_plan.size, "warmup", trial_index, page_index
+                        )
+                        observer.begin(coordinate)
                     with fail_after(plan.request_timeout_seconds):
                         warm_res = await client.session.call_tool(sc_plan.tool, call_args)
-                    _measure_call_result_with_digest(
-                        warm_res,
-                        plan.max_response_bytes,
-                        tokenizer,
-                        extraction,
-                    )
+                    if observer is None:
+                        _measure_call_result_with_digest(
+                            warm_res, plan.max_response_bytes, tokenizer, extraction
+                        )
+                    else:
+                        _measure_call_result_with_digest(
+                            warm_res,
+                            plan.max_response_bytes,
+                            tokenizer,
+                            extraction,
+                            observation=(observer, coordinate),
+                        )
 
             trials: list[_Trial] = []
             groups: dict[str, int] = {}
             trial_rt_ms: list[float] = []
             trial_tok_ms: list[float] = []
 
-            for _ in range(plan.repetitions):
+            for trial_index in range(1, plan.repetitions + 1):
                 rt_ns = 0
                 tok_ns = 0
                 sum_resp_tokens = 0
@@ -1398,20 +1526,31 @@ async def _run_connected_suite(
                 }
                 sec_extract_errors: dict[str, list[str]] = {name: [] for name, _, _, _ in secondary}
 
-                for call_args in calls:
+                for page_index, call_args in enumerate(calls, 1):
                     _check_execution_deadline(deadline)
+                    if observer is not None:
+                        coordinate = CallCoordinate(
+                            scenario_index, sz_plan.size, "measured", trial_index, page_index
+                        )
+                        observer.begin(coordinate)
                     t0 = time.perf_counter_ns()
                     with fail_after(plan.request_timeout_seconds):
                         call_result = await client.session.call_tool(sc_plan.tool, call_args)
                     rt_ns += time.perf_counter_ns() - t0
 
                     t1 = time.perf_counter_ns()
-                    metrics, records, extract_errors, digest = _measure_call_result_with_digest(
-                        call_result,
-                        plan.max_response_bytes,
-                        tokenizer,
-                        extraction,
-                    )
+                    if observer is None:
+                        metrics, records, extract_errors, digest = _measure_call_result_with_digest(
+                            call_result, plan.max_response_bytes, tokenizer, extraction
+                        )
+                    else:
+                        metrics, records, extract_errors, digest = _measure_call_result_with_digest(
+                            call_result,
+                            plan.max_response_bytes,
+                            tokenizer,
+                            extraction,
+                            observation=(observer, coordinate),
+                        )
                     if sc_plan.require_text_structured_equivalence:
                         channel_errors.extend(check_text_structured_json_equivalence(call_result))
                     projected = {extraction_key: (records, extract_errors)}
@@ -1616,32 +1755,66 @@ def measure_suite(
 
 
 def execute_workload(
-    plan: WorkloadExecutionPlan, *, allow_calls: bool, omit_timing: bool
+    plan: WorkloadExecutionPlan,
+    *,
+    allow_calls: bool,
+    omit_timing: bool,
+    observer: WorkloadObserver | None = None,
 ) -> dict[str, Any]:
     """Execute exactly the compiled plan, then check evidence against the same object."""
     if not allow_calls:
         raise InspectionError(
             "config", "Active workload execution requires explicit --allow-calls."
         )
-    require_valid_plan(plan)
-    tokenizer = Tiktoken(plan.tokenizer.thaw())
+    if observer is not None:
+        observer.start()
     try:
-        report = asyncio.run(_run_suite_async(plan, tokenizer))
-        ensure_artifact_matches_plan(WorkloadBaseline.model_validate(report), plan, label="live")
-    except Exception as exc:
-        exc = unwrap_exception(exc)
-        if isinstance(exc, InspectionError):
-            raise exc from None
-        if isinstance(exc, TimeoutError):
+        require_valid_plan(plan)
+        tokenizer = Tiktoken(plan.tokenizer.thaw())
+        try:
+            report = asyncio.run(_run_suite_async(plan, tokenizer, observer))
+            ensure_artifact_matches_plan(
+                WorkloadBaseline.model_validate(report), plan, label="live"
+            )
+        except Exception as exc:
+            exc = unwrap_exception(exc)
+            if isinstance(exc, InspectionError):
+                raise exc from None
+            if isinstance(exc, TimeoutError):
+                raise InspectionError(
+                    "timeout", "Workload operation exceeded configured timeout."
+                ) from None
             raise InspectionError(
-                "timeout", "Workload operation exceeded configured timeout."
+                "workload", "Workload execution failed. Check server configuration and protocol."
             ) from None
-        raise InspectionError(
-            "workload", "Workload execution failed. Check server configuration and protocol."
-        ) from None
-    if omit_timing:
-        report.pop("timing", None)
-    return report
+        if omit_timing:
+            report.pop("timing", None)
+        return report
+    except BaseException as exc:
+        if observer is not None:
+            observer.abort()
+            # AnyIO task-group cleanup can wrap a KeyboardInterrupt or
+            # cancellation in BaseExceptionGroup rather than ExceptionGroup.
+            # Do not let a diagnostic attempt escape with a traceback or
+            # an accidental successful SystemExit. Keep the old path intact.
+            if isinstance(exc, BaseExceptionGroup):
+                pending: list[BaseException] = [exc]
+                while pending:
+                    cause = pending.pop()
+                    if isinstance(cause, BaseExceptionGroup):
+                        pending.extend(cause.exceptions)
+                    elif isinstance(cause, (KeyboardInterrupt, asyncio.CancelledError)):
+                        raise KeyboardInterrupt from None
+                raise InspectionError(
+                    "ab_explain", "Cost observation terminated unexpectedly."
+                ) from None
+            if isinstance(exc, asyncio.CancelledError):
+                raise KeyboardInterrupt from None
+            if not isinstance(exc, (Exception, KeyboardInterrupt)):
+                raise InspectionError(
+                    "ab_explain", "Cost observation terminated unexpectedly."
+                ) from None
+        raise
 
 
 class _ToolDefSummary(_Strict):

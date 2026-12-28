@@ -1,5 +1,26 @@
 # MCPBudget project status
 
+## Explain measured differences · Corrective 01 local candidate (not released)
+
+* Corrective 01 applies the original Explain patch and the scoped corrections
+  to the supplied main snapshot `8df18b48a1cfc5af109879c79d9b1e9989a5e661`.
+  The existing release documentation, packaging, Windows fixes, and workflows
+  are retained. The independent review found three P2 issues and no P0/P1 in
+  its checked scope; re-acceptance is still required.
+* The corrections distinguish absent policy from checked limits in Explain,
+  exclude inserted LF bytes from JSON feasibility, count disjoint mandatory
+  SDK serialization fields, and bind anonymous live observations to the
+  actual call/serialized channels, reservations, trial receipts and ordinary
+  A/B receipts. The ordinary A/B and
+  Format 2 output, decision, and execution interfaces remain unchanged.
+* The original independent counterexamples were reproduced before the fix;
+  the local regression, full matrix, distribution, and compatibility evidence
+  is supplied in the separate Corrective 01 review bundle. See
+  [Explain cost](docs/explain-cost.md) for strict legacy-trace policy, the
+  privacy/measurement boundary and limits. No independent re-acceptance,
+  version bump, publication, main-repository or release workflow change is
+  claimed by this candidate.
+
 ## 0.3.0 · Verified A/B and catalog stability
 
 * The CLI includes [Verified A/B](docs/verified-ab.md), [catalog stability](docs/catalog-stability.md),

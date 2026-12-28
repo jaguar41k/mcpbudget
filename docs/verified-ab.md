@@ -54,6 +54,14 @@ is cheaper. They identify the incomplete required collection. The `plan`
 preview may return 0 because it has not observed a server yet. A config does
 not itself prove that the server currently contains the declared data.
 
+## Optional measured-cost diagnostics
+
+The local Explain review candidate adds `--explain-out` and an optional
+second encoding to `workload ab run`, plus an offline
+`workload ab explain` reader. The ordinary A/B decision and evidence stay
+unchanged. See [Explain measured differences](explain-cost.md) for measured
+channels, private numeric evidence, limits and replay.
+
 ## What the roles mean
 
 Both sides are ordinary workload TOML version 1. They must be synthetic stdio

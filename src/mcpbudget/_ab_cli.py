@@ -62,7 +62,17 @@ _SAFE_OLD_ERRORS = {
     "tokenizer": "The configured tokenizer could not be loaded.",
 }
 _AB_CODES = frozenset(
-    {"ab_evidence", "ab_scope", "ab_incompatible", "ab_profile", "ab_output", "ab_permission"}
+    {
+        "ab_evidence",
+        "ab_scope",
+        "ab_incompatible",
+        "ab_profile",
+        "ab_output",
+        "ab_permission",
+        "ab_explain",
+        "ab_explain_limit",
+        "ab_explain_output",
+    }
 )
 
 
@@ -138,6 +148,15 @@ def ab_run(
     markdown: Markdown = None,
     require_reduction: Reduction = False,
     as_json: JsonFlag = False,
+    explain_out: Annotated[
+        Path | None,
+        typer.Option(
+            "--explain-out", help="Write PRIVATE numeric cost observations for the same calls."
+        ),
+    ] = None,
+    compare_encoding: Annotated[
+        str | None, typer.Option("--compare-encoding", help="Optional second supported encoding.")
+    ] = None,
 ) -> None:
     """Run A then B in fresh connections. Exit 0 pass, 1 policy/correctness fail, 2 error."""
     selected = use_json(as_json)
@@ -147,9 +166,23 @@ def ab_run(
             raise InspectionError(
                 "ab_permission", "Verified A/B run requires explicit --allow-calls."
             )
+        if compare_encoding is not None and explain_out is None:
+            raise InspectionError("ab_explain", "--compare-encoding requires --explain-out.")
         pair = prepare_pair(reference_config, candidate_config)
         check_outputs(pair, evidence_output=save_evidence, markdown=markdown)
         pending_profile(pair.reference.encoding)  # validate local metadata before either call
+        if explain_out is not None:
+            from ._cost_cli import run_explained
+
+            return run_explained(
+                pair,
+                explain_out=explain_out,
+                compare_encoding=compare_encoding,
+                save_evidence=save_evidence,
+                markdown=markdown,
+                require_reduction=require_reduction,
+                as_json=selected,
+            )
         reference = suite.execute_workload(pair.reference, allow_calls=True, omit_timing=True)
         validate_live_side(reference, pair.reference)
         # A complete observation with semantic or budget failure still authorizes B;
@@ -214,5 +247,38 @@ def ab_check(
                 markdown, md, error_code="ab_output", error_message="Cannot write Markdown."
             )
         return rc if emit_stdout(public_bytes) else 2
+
+    _operation(action, selected)
+
+
+@ab_app.command("explain", cls=ABCommand)
+def ab_explain(
+    input_path: Annotated[Path, typer.Option("--input", help="Private numeric cost evidence.")],
+    markdown: Markdown = None,
+    pair_path: Annotated[
+        Path | None, typer.Option("--pair", help="Optional private ordinary A/B pair to match.")
+    ] = None,
+    reference_config: Annotated[
+        Path | None, typer.Option("--reference-config", help="Reviewed A config for pair matching.")
+    ] = None,
+    candidate_config: Annotated[
+        Path | None, typer.Option("--candidate-config", help="Reviewed B config for pair matching.")
+    ] = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Read and recompute saved diagnostics; no MCP calls or vocabulary load."""
+    selected = use_json(as_json)
+
+    def action() -> int:
+        from ._cost_cli import replay
+
+        return replay(
+            input_path,
+            pair_path=pair_path,
+            reference_config=reference_config,
+            candidate_config=candidate_config,
+            markdown=markdown,
+            as_json=selected,
+        )
 
     _operation(action, selected)
