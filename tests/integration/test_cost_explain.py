@@ -174,6 +174,47 @@ def test_peer_uses_parent_tokenizer_cache(tmp_path: Path, monkeypatch: pytest.Mo
     assert _vocab_cache() == str(Path.cwd() / "preferred")
 
 
+def test_peer_guards_network_after_event_loop_startup(tmp_path: Path) -> None:
+    # A Windows event loop opens a local wakeup socket pair before serving.
+    # Simulate its audit event on every OS, without opening a network connection.
+    wrapper = """
+import runpy, socket, sys
+original = socket.socketpair
+def pair(*args, **kwargs):
+    sys.audit("socket.connect", None, ("127.0.0.1", 0))
+    return original(*args, **kwargs)
+socket.socketpair = pair
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+for event in ("socket.connect", "socket.getaddrinfo"):
+    try:
+        sys.audit(event, None, ("127.0.0.1", 0))
+    except RuntimeError as exc:
+        if str(exc) != "Fixture networking is disabled.":
+            raise
+    else:
+        raise AssertionError(event)
+"""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            wrapper,
+            str(PEER),
+            "--variant",
+            "normal",
+            "--journal",
+            str(tmp_path / "events.jsonl"),
+            "--pages",
+            "2",
+        ],
+        input=b"",
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+
+
 def test_legacy_peer_writes_utf8_on_legacy_pipes(tmp_path: Path) -> None:
     request = {
         "jsonrpc": "2.0",

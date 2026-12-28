@@ -193,7 +193,7 @@ def oracle(result: CallToolResult) -> dict[str, Any]:
     }
 
 
-def main() -> None:
+def main(runner: asyncio.Runner) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", required=True)
     parser.add_argument("--journal", type=Path, required=True)
@@ -359,8 +359,11 @@ def main() -> None:
         async with stdio_server() as (incoming, outgoing):
             await server.run(incoming, outgoing, server.create_initialization_options())
 
-    asyncio.run(run())
+    runner.run(run())
 
 
 if __name__ == "__main__":
-    main()
+    # Windows creates its local wakeup socket pair while initializing the loop.
+    # Install the network guard in main before processing any fixture requests.
+    with asyncio.Runner() as runner:
+        main(runner)

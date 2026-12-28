@@ -15,7 +15,10 @@
   explicitly, including the default under the parent's temporary directory.
   All three local reproductions passed after the fix. The legacy fixture
   also uses UTF-8 bytes for stdio under redirected Windows code pages.
-  No product or permission changes were needed for these test fixes.
+  The peer now creates its asyncio loop before installing the network
+  guard so that the Windows loop can initialize its wakeup socket pair.
+  A regression covers startup and checks that connection and DNS events
+  are still blocked when serving. These changes affect test code only.
 * The dependency lock changes only the project version. Regenerate strict
   A/B evidence after upgrading. Existing Format 2 compatibility rules apply.
   Release approval requires the versioned commit's platform and packaging checks.
