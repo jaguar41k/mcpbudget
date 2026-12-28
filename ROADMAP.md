@@ -1,6 +1,12 @@
 # Roadmap
 
-## v0.3.0
+## v0.4.0 — Explain measured differences
+
+[Explain](docs/explain-cost.md) compares text blocks, joined text and
+structured content from Verified A/B calls. Review both encodings offline
+when both were measured. The original contract and budget decide the outcome.
+
+## v0.3.0 — released
 
 Verified A/B, standalone demo, workload verification summaries and catalog
 stability are included in 0.3.0. See the [changelog](CHANGELOG.md).
@@ -65,15 +71,9 @@ measurement profiles and A/B comparisons. Keep client observations separate
 from format 2 evidence. Evaluate adoption in two independent applications
 before committing to a client delivery interface or changing the release plan.
 
-### 0.4.0 — explain measured differences
+### Further measurement research
 
-A local review candidate now evaluates optional TextContent fragmentation and
-one or two tokenizers on the same observed A/B response; see
-[Explain cost](docs/explain-cost.md). Independent acceptance and release are
-separate. Evaluate further diagnostics only from comparable observations.
-Evaluate text_json_blocks, TextContent fragmentation and multiple tokenizers
-on the same observed response. Report overlapping views separately. Distinguish
-catalog estimates from response measurements. Only add resources/read or
+Evaluate text_json_blocks with comparable observations. Only add resources/read or
 prompts/get for a demonstrated workload with explicit execution permissions.
 
 ### Later research

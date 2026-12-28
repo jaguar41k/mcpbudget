@@ -1,23 +1,24 @@
-# Explain measured differences (local review candidate)
+# Explain measured differences
 
 Verified A/B decides whether a reviewed pair meets the declared contract and
 the candidate's policy. Optional cost diagnostics explain **where the measured
 serialized estimates differ**. They never select a winner, add a budget,
 rewrite a response, or infer what a model will receive.
 
-This implementation is a local candidate on the 0.3.0 source base. It is not
-a published 0.4.0 release. The older workload `plan/check --explain` option
-describes verification scope; it is not this measurement diagnostic.
+Available in MCPBudget 0.4.0. The separate `workload plan --explain` and
+`workload check --explain` options describe verification scope. To measure
+costs, run both sides of a new A/B comparison with `--explain-out`.
+A saved 0.3.0 pair has a different producer profile and lacks these details.
 
 ## First run
 
-Start with the existing synthetic example and the installed, reviewed wheel.
+Start with the synthetic example and an active MCPBudget 0.4.0 environment.
 See [Verified A/B](verified-ab.md#first-experiment) for setup, including the
 offline tokenizer cache. The example generator is in the source distribution:
 
 ~~~sh
-python examples/verified_ab.py /tmp/explain-example
-cd /tmp/explain-example
+python examples/verified_ab.py explain-example
+cd explain-example
 mcpbudget workload ab run --reference-config A.toml --candidate-config B.toml \
   --allow-calls --save-evidence pair.json --explain-out cost.json \
   --compare-encoding cl100k_base --json

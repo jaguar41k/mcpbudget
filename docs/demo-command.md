@@ -1,6 +1,6 @@
 # Standalone demo
 
-Install `mcpbudget-cli==0.3.0` in a Python 3.11+ environment using the
+Install `mcpbudget-cli==0.4.0` in a Python 3.11+ environment using the
 [installation guide](guide.md#1-installation). From an empty folder run
 
 ```sh

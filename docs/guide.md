@@ -1,6 +1,6 @@
 # MCPBudget User Guide & Reference
 
-This guide covers MCPBudget 0.3.0. Review
+This guide covers MCPBudget 0.4.0. Review
 [migration from 0.1.1](workload-migration.md) and [the A/B profile boundary](verified-ab.md)
 before reusing measurements.
 
@@ -9,7 +9,7 @@ before reusing measurements.
 Requires Python 3.11+. The PyPI distribution name is **`mcpbudget-cli`** (distinct from unrelated `mcp-budget`); installing it provides the **`mcpbudget`** CLI command and **`mcpbudget`** Python import namespace.
 
 ```sh
-python -m pip install mcpbudget-cli==0.3.0
+python -m pip install mcpbudget-cli==0.4.0
 mcpbudget --version
 ```
 
@@ -19,7 +19,7 @@ A different SDK may change the catalog. Reproduce the baseline with the locked d
 For reproducible lockfile installs from source (including the bundled `examples/` and `benchmarks/filesystem/` harness):
 
 ```sh
-# From the v0.3.0 source directory
+# From the v0.4.0 source directory
 uv sync --locked
 uv run --locked mcpbudget --version
 ```
@@ -32,6 +32,11 @@ uv run --locked mcpbudget --version
 export TIKTOKEN_CACHE_DIR="$PWD/.tiktoken-cache"
 python -c "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"
 ```
+
+When upgrading from 0.3.0, rerun both sides of any strict Verified A/B
+comparison with the same version. The ordinary Format 2 rules still apply.
+See [Explain measured differences](explain-cost.md) to record cost diagnostics
+during the run and review them offline.
 
 ## 2. Quickstart
 

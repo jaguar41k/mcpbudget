@@ -1,6 +1,6 @@
 # Verified A/B v1
 
-MCPBudget 0.3.0 compares two reviewed stdio workloads against the same
+MCPBudget 0.4.0 compares two reviewed stdio workloads against the same
 full-record contract. The strict v1 profile includes the producer package
 version. After upgrading, run both roles again to create a fresh evidence
 pair. Preserve old pairs with their original environment. Ordinary Format 2
@@ -56,7 +56,7 @@ not itself prove that the server currently contains the declared data.
 
 ## Optional measured-cost diagnostics
 
-The local Explain review candidate adds `--explain-out` and an optional
+MCPBudget 0.4.0 adds `--explain-out` and an optional
 second encoding to `workload ab run`, plus an offline
 `workload ab explain` reader. The ordinary A/B decision and evidence stay
 unchanged. See [Explain measured differences](explain-cost.md) for measured

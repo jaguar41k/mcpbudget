@@ -22,7 +22,7 @@ Install with Python 3.11 or newer and run four checks against the bundled
 local MCP server. The demo needs no repository, Git, Node.js or API key.
 
 ```sh
-python -m pip install mcpbudget-cli==0.3.0
+python -m pip install mcpbudget-cli==0.4.0
 mcpbudget demo
 mcpbudget demo --json
 ```
@@ -39,7 +39,7 @@ execution still requires explicit `--allow-calls`.
 ### Repository examples
 
 Python 3.11+ and [uv](https://docs.astral.sh/uv/) are required for these steps.
-Use the v0.3.0 source checkout or unpacked source distribution for the examples.
+Use the v0.4.0 source checkout or unpacked source distribution for the examples.
 Keep the examples beside the project. The installed
 command is `mcpbudget` and the distribution name is `mcpbudget-cli`.
 The first run may download dependencies and tokenizer data.
@@ -77,13 +77,32 @@ profiles, metadata boundaries, limits and a read-only CI recipe.
 
 ## Compare two verified revisions
 
-From the v0.3.0 source tree, use the [step-by-step example](docs/verified-ab.md#first-experiment).
+From the v0.4.0 source tree, use the [step-by-step example](docs/verified-ab.md#first-experiment).
 Generate the standalone synthetic paginated example and compare
 both revisions against one full-record manifest. `plan` and `check` are offline;
 `run --allow-calls` executes only the two reviewed workloads. A cheaper response
 with missing required values fails. An unchanged policy can be replayed from
 private paired evidence without touching either server. See [Verified A/B v1](docs/verified-ab.md)
 for commands, decision/outcome semantics, profile and security limits.
+
+### Explain a change in token count
+
+Run this from the source directory with the environment above active.
+The example compares two paginated responses. It measures both encodings
+on the same calls, then writes a Markdown report offline.
+
+```sh
+python examples/verified_ab.py ab-example
+cd ab-example
+mcpbudget workload ab run --reference-config A.toml --candidate-config B.toml --allow-calls --save-evidence pair.json --explain-out cost.json --compare-encoding cl100k_base
+mcpbudget workload ab explain --input cost.json --markdown cost.md
+cd ..
+```
+
+Check the decision first. A smaller response that loses a required record
+still fails. Compare the full response, text blocks and structured data
+separately because these views overlap. Keep both JSON files private.
+[How to read the report and replay it against the original pair](docs/explain-cost.md).
 
 ## Detect a regression
 

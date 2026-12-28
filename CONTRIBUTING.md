@@ -143,6 +143,6 @@ and test those files without opening a GitHub run:
 ```sh
 out="$(mktemp -d)"
 uv build --no-sources --no-create-gitignore --out-dir "$out"
-uv run --locked python -m scripts.release_smoke "$out" --version 0.3.0
+uv run --locked python -m scripts.release_smoke "$out" --version 0.4.0
 uv run --locked python scripts/check_sdist.py "$out"/*.tar.gz
 ```

@@ -67,11 +67,11 @@ def _strict_json_loads(raw: str) -> Any:
 
 def _load_baseline() -> dict[str, Any]:
     data: dict[str, Any] = _strict_json_loads(BASELINE_SNAPSHOT.read_text(encoding="utf-8"))
-    # The historical v0.2.0 receipt remains unchanged. Version 0.3.0
+    # The historical v0.2.0 receipt remains unchanged. Version 0.4.0
     # changes only the fresh producer metadata in these snapshots.
     # Old saved baselines, all decisions, metrics, errors and formatting are
     # still compared byte for byte to the original snapshot.
-    assert package_version() == "0.3.0"
+    assert package_version() == "0.4.0"
     for group, keys in {
         "passing": ("run JSON", "live text", "live JSON"),
         "exit1": tuple(
@@ -87,12 +87,12 @@ def _load_baseline() -> dict[str, Any]:
                 doc = _strict_json_loads(expected)
                 fresh = doc if key == "run JSON" else doc["current_method"]
                 assert fresh["mcpbudget_version"] == "0.2.0"
-                fresh["mcpbudget_version"] = "0.3.0"
+                fresh["mcpbudget_version"] = "0.4.0"
                 data[group][key] = json.dumps(doc, sort_keys=True, allow_nan=False)
             else:
                 marker = "'mcpbudget_version': '0.2.0'"
                 assert expected.count(marker) == 1
-                data[group][key] = expected.replace(marker, "'mcpbudget_version': '0.3.0'")
+                data[group][key] = expected.replace(marker, "'mcpbudget_version': '0.4.0'")
     return data
 
 

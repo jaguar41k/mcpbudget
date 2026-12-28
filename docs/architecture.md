@@ -116,7 +116,7 @@ assertion evaluator, budget arithmetic, dependencies or workflows changed.
 See [Verified A/B](verified-ab.md).
 
 
-## M8 · Optional measured cost diagnostics (local review candidate)
+## M8 · Optional measured cost diagnostics
 
 An explicit, single-use `WorkloadObserver` is threaded through the actual
 A/B execution path rather than stored in a global or a ContextVar. The

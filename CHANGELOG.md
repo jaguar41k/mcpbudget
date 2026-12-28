@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 — Explain Verified A/B measurements
+
+* Record optional cost evidence with `workload ab run --explain-out cost.json`.
+  Inspect serialized responses with and without top-level metadata, separate
+  and joined text, structured data, catalog and arguments. These views overlap.
+* Compare `o200k_base` and `cl100k_base` on the same calls using
+  `--compare-encoding`. A second encoding adds local work without changing
+  the decision or calling the server again.
+* Use `workload ab explain --input cost.json` offline to render Markdown or
+  JSON. Supply the saved pair and both configs to cross-check the evidence.
+  The report distinguishes absent limits, failed checks and unmet reduction goals.
+* On upgrade, regenerate strict A/B pairs with the new producer version.
+  Ordinary Format 2 compatibility rules and dependencies are unchanged.
+  Keep evidence private. Estimates cover local SDK serialization only.
+  [Usage and limitations](docs/explain-cost.md).
+
 ## 0.3.0 — Verified A/B and catalog stability
 
 * Compare two reviewed stdio workloads against a common full-record manifest
